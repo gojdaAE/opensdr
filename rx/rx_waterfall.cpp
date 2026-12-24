@@ -68,7 +68,31 @@ Boston, MA  02110-1301, USA.
 #define MAX_START(z) ((WF_WIDTH << MAX_ZOOM) - (WF_WIDTH << (MAX_ZOOM - z)))
 
 #define WF_NSPEEDS 5
-static const int wf_fps[] = { WF_SPEED_OFF, WF_SPEED_1FPS, WF_SPEED_SLOW, WF_SPEED_MED, WF_SPEED_FAST };
+static int wf_effective_max_fps() {
+    if (kiwi.wf_share) return WF_SPEED_MAX;
+    return CLAMP(wf_speed_max, 5, 60);
+}
+
+static int wf_get_fps(int speed) {
+    int fmax = wf_effective_max_fps();
+    switch (speed) {
+    case WF_SELECT_1FPS: return WF_SPEED_1FPS;
+    case WF_SELECT_SLOW: return MIN(WF_SPEED_SLOW, fmax);
+    case WF_SELECT_MED:  return MIN(WF_SPEED_MED, fmax);
+    case WF_SELECT_FAST: return fmax;
+    case WF_SELECT_OFF:
+    default:             return WF_SPEED_OFF;
+    }
+}
+
+struct wf_excl_t {
+    u4_t decim;
+    u64_t i_offset;
+    u4_t last_read_ms;
+    bool primed;
+};
+
+static wf_excl_t wf_excl[MAX_RX_CHANS];
 
 #define MAX_ZOOM (kiwi.wf_share ? 11 : 14)
 
@@ -106,7 +130,7 @@ static str_hashes_t wf_cmd_hashes[] = {
 };
 
 static void sample_wf(int rx_chan);
-static void compute_frame(int rx_chan);
+static void compute_frame(int rx_chan, const float* ext_pwr = NULL);
 
 static str_hash_t wf_cmd_hash;
 
@@ -207,8 +231,9 @@ void c2s_waterfall_setup(void* param) {
 
     // If not wanting a wf (!conn->isWF_conn) send wf_chans=0 to force audio FFT to be used.
     // But need to send actual value via wf_chans_real for use elsewhere.
+    int fmax = wf_effective_max_fps();
     send_msg(conn, SM_WF_DEBUG, "MSG wf_fft_size=1024 wf_fps=%d wf_fps_max=%d zoom_max=%d rx_chans=%d wf_chans=%d wf_chans_real=%d wf_cal=%d wf_setup",
-             WF_SPEED_FAST, WF_SPEED_MAX, MAX_ZOOM, rx_chans, conn->isWF_conn ? wf_chans : 0, wf_chans, waterfall_cal);
+             fmax, fmax, MAX_ZOOM, rx_chans, conn->isWF_conn ? wf_chans : 0, wf_chans, waterfall_cal);
 
     dx_last_community_download();
 }
@@ -236,9 +261,11 @@ void c2s_waterfall(void* param) {
     u4_t cfg_update_seq = 0;
     u4_t dx_update_seq = 0;
     int wf_cal = waterfall_cal;
+    int wf_max_fps = wf_effective_max_fps();
 
     wf = &WF_SHMEM->wf_inst[rx_chan];
     memset(wf, 0, sizeof(wf_inst_t));
+    memset(&wf_excl[rx_chan], 0, sizeof(wf_excl_t));
     wf->conn = conn;
     wf->rx_chan = rx_chan;
     wf->compression = true;
@@ -565,7 +592,7 @@ void c2s_waterfall(void* param) {
                     if (_speed == -1) _speed = WF_NSPEEDS - 1;
                     if (_speed >= 0 && _speed < WF_NSPEEDS)
                         wf->speed = _speed;
-                    send_msg(conn, SM_NO_DEBUG, "MSG wf_fps=%d", wf_fps[wf->speed]);
+                    send_msg(conn, SM_NO_DEBUG, "MSG wf_fps=%d", wf_get_fps(wf->speed));
                     cmd_recv |= CMD_SPEED;
                 }
                 break;
@@ -792,6 +819,14 @@ void c2s_waterfall(void* param) {
             wf_cal = waterfall_cal;
         }
 
+        // forward admin changes of waterfall max FPS to client side (live)
+        int cur_fmax = wf_effective_max_fps();
+        if (cur_fmax != wf_max_fps) {
+            wf_max_fps = cur_fmax;
+            send_msg(conn, false, "MSG wf_fps_max=%d", wf_max_fps);
+            send_msg(conn, false, "MSG wf_fps=%d", wf_get_fps(wf->speed));
+        }
+
         if (new_scale_mask) {
             // FIXME: Is this right? Why is this so strange?
             float fft_scale;
@@ -840,7 +875,7 @@ void c2s_waterfall(void* param) {
 
 static void cleanup_wf(void* arg) {
     int wf_chan = *(int*)arg;
-    if (kiwi.wf_share && wf_chan > 0) {
+    if (kiwi.wf_share && wf_chan >= 0) {
         fpga_free_wf(wf_chan, -1);
     }
 }
@@ -862,37 +897,36 @@ static void sample_wf(int rx_chan) {
 #endif
 
     // create waterfall
-    assert(wf_fps[wf->speed] != 0);
-    int desired = 1000 / wf_fps[wf->speed];
+    int cur_fps = wf_get_fps(wf->speed);
+    assert(cur_fps != 0);
+    int desired = 1000 / cur_fps;
 
-    // desired frame rate greater than what full sampling can deliver, so start overlapped sampling
     if (wf->check_overlapped_sampling && !kiwi.wf_share) {
         wf->check_overlapped_sampling = false;
-
-        if (wf->samp_wait_us / 1000 >= desired / 2) {
-            wf->overlapped_sampling = true;
-
-#ifdef WF_INFO
-            if (!bg) printf("---- WF%d OLAP z%d samp_wait %d >= %d(2x) desired %d\n",
-                            rx_chan, wf->zoom, wf->samp_wait_us, 2 * desired, desired);
-#endif
-
-            fpga_reset_wf(rx_chan, true);
-        }
-        else {
-            wf->overlapped_sampling = false;
-
-#ifdef WF_INFO
-            if (!bg) printf("---- WF%d NON-OLAP z%d samp_wait %d < %d(2x) desired %d\n",
-                            rx_chan, wf->zoom, wf->samp_wait_us, 2 * desired, desired);
-#endif
-        }
+        wf->overlapped_sampling = false;
     }
 
     float* window = WF_SHMEM->window_function[wf->window_func];
 
     int start, count;
+    bool use_shared_pwr = false;
+    float shared_pwr[MAX_FFT_USED];
 
+#ifdef NATIVE_HARNESS
+    {
+        bool need_nb = (wf->nb_enable[NB_CLICK] || (wf->nb_enable[NB_BLANKER] && wf->nb_enable[NB_WF]));
+        if (!need_nb) {
+            int n_bins = (wf->interp == WF_DROP || !wf->fft_used_limit) ? wf->fft_used : wf->fft_used_limit;
+            float disp_fs = ui_srate / (1 << wf->zoom);
+            float df_px = disp_fs / (float)WF_WIDTH;
+            use_shared_pwr = fpga_read_wf_pwr(rx_chan, wf->zoom, wf->decim, wf->i_offset,
+                                              wf->conn->adc_clock_corrected, n_bins, df_px,
+                                              (int)wf->interp, cur_fps, shared_pwr);
+        }
+    }
+#endif
+
+    if (!use_shared_pwr) {
     {
         int wf_chan = -1;
 
@@ -910,24 +944,55 @@ static void sample_wf(int rx_chan) {
             fpga_free_wf(wf_chan, rx_chan);
             start = 0;
         }
-        else if (wf->overlapped_sampling)
-        {
-            wf_chan = rx_chan;
-
-            int n = WF_C_NSAMPS * ((desired / 2.0) / (wf->samp_wait_us/1000.0)) ; // how many samples we should receive
-            for (int i = 0; i + n < WF_C_NSAMPS; i++)
-                fft->sample_data[0 + i] = fft->sample_data[n + i];
-            fpga_read_wf(wf_chan, &fft->sample_data[WF_C_NSAMPS - n], sizeof(iq_t) * n);
-            start = WF_C_NSAMPS - n;
-        }
         else {
+            // Exclusive mode on Zynq FPGA: full 8192-sample phase-continuous overlap
             wf_chan = rx_chan;
+            wf_excl_t* ex = &wf_excl[rx_chan];
+            float samp_wait_ms = wf->samp_wait_us / 1000.0f;
+            bool want_overlap = (wf->zoom >= 9 && samp_wait_ms > (float)desired * 1.02f);
 
-            fpga_wf_param(wf_chan, wf->decim, wf->i_offset);
-            fpga_reset_wf(wf_chan, false);
+            u4_t now_ms = timer_ms();
+            u4_t gap_ms = (u4_t)(now_ms - ex->last_read_ms);
+#ifdef NATIVE_HARNESS
+            u4_t max_gap_ms = (u4_t)MAX(25.0f, samp_wait_ms * 0.85f);
+#else
+            u4_t max_gap_ms = (u4_t)CLAMP(samp_wait_ms * 0.25f, 8.0f, 15.0f);
+#endif
 
-            fpga_read_wf(wf_chan, fft->sample_data, sizeof(iq_t) * WF_C_NSAMPS);
-            start = 0;
+            bool same_tune = (ex->primed &&
+                              ex->decim == wf->decim &&
+                              ex->i_offset == wf->i_offset);
+            bool fresh_fifo = (same_tune && gap_ms <= max_gap_ms);
+
+            if (want_overlap && fresh_fifo) {
+                float step_ms = MAX((float)desired, (float)gap_ms + 2.0f);
+                int n = (int)ceilf((float)WF_C_NSAMPS * (step_ms / samp_wait_ms));
+                n = (n + 15) & ~15;
+                if (n < WF_C_NSAMPS / 16) n = WF_C_NSAMPS / 16;
+                if (n > WF_C_NSAMPS) n = WF_C_NSAMPS;
+
+                if (n < WF_C_NSAMPS) {
+                    memmove(fft->sample_data, &fft->sample_data[n], sizeof(iq_t) * (WF_C_NSAMPS - n));
+                    fpga_read_wf(wf_chan, &fft->sample_data[WF_C_NSAMPS - n], sizeof(iq_t) * n);
+                }
+                else {
+                    fpga_read_wf(wf_chan, fft->sample_data, sizeof(iq_t) * WF_C_NSAMPS);
+                }
+
+                ex->last_read_ms = timer_ms();
+                start = WF_C_NSAMPS - n;
+            }
+            else {
+                fpga_wf_param(wf_chan, wf->decim, wf->i_offset);
+                fpga_reset_wf(wf_chan, want_overlap);
+                fpga_read_wf(wf_chan, fft->sample_data, sizeof(iq_t) * WF_C_NSAMPS);
+
+                ex->decim = wf->decim;
+                ex->i_offset = wf->i_offset;
+                ex->last_read_ms = timer_ms();
+                ex->primed = want_overlap;
+                start = 0;
+            }
         }
     }
 
@@ -980,13 +1045,14 @@ static void sample_wf(int rx_chan) {
         if (wf->nb_setup)
             m_NoiseProc_wf[rx_chan].ProcessBlankerOneShot(WF_C_NSAMPS, (TYPECPX*)fft->hw_c_samps, (TYPECPX*)fft->hw_c_samps);
     }
+    } // !use_shared_pwr
 
     // contents of WF DDC pipeline is uncertain when mix freq or decim just changed
     // jksd
     // if (wf->flush_wf_pipe) {
     //	wf->flush_wf_pipe--;
     //} else {
-    compute_frame(rx_chan);
+    compute_frame(rx_chan, use_shared_pwr ? shared_pwr : NULL);
 
 #ifndef WF_IPC_SAMPLE_WF
     if (wf->aper == AUTO && wf->done_autoscale > wf->sent_autoscale) {
@@ -1043,7 +1109,18 @@ static void sample_wf(int rx_chan) {
     else {
         WFNextTask("loop");
     }
-    wf->mark = timer_ms();
+    if (!kiwi.wf_share) {
+        u4_t now_mark = timer_ms();
+        if (desired > actual && (int)(now_mark - wf->mark) < desired * 2) {
+            wf->mark += desired;
+        }
+        else {
+            wf->mark = now_mark;
+        }
+    }
+    else {
+        wf->mark = timer_ms();
+    }
 }
 
 static void aperture_auto(wf_inst_t* wf, u1_t* bp) {
@@ -1150,11 +1227,12 @@ static void aperture_auto(wf_inst_t* wf, u1_t* bp) {
     wf->noise = min_dBm;
 }
 
-static void compute_frame(int rx_chan) {
+static void compute_frame(int rx_chan, const float* ext_pwr) {
     wf_inst_t* wf = &WF_SHMEM->wf_inst[rx_chan];
     int i;
     wf_pkt_t* out = &wf->out;
     float pwr[MAX_FFT_USED];
+    const float* pwr_p = ext_pwr ? ext_pwr : pwr;
     fft_t* fft = &WF_SHMEM->fft_inst[rx_chan];
 
     // don't use compression for zoom level zero because of bad interaction
@@ -1163,16 +1241,17 @@ static void compute_frame(int rx_chan) {
 
     // TaskStat2(TSTAT_INCR|TSTAT_ZERO, 0, "frm");
 
+    u1_t* buf_p = use_compression ? out->un.buf2 : out->un.buf;
+    u1_t* bp = buf_p;
+
+    if (!wf->fft_used_limit) wf->fft_used_limit = wf->fft_used;
+
+    if (!ext_pwr) {
     // NextTask("FFT1");
     evWF(EC_EVENT, EV_WF, -1, "WF", "compute_frame: FFT start");
     fftwf_execute_dft(WF_SHMEM->hw_dft_plan, fft->hw_c_samps, fft->hw_fft);
     evWF(EC_EVENT, EV_WF, -1, "WF", "compute_frame: FFT done");
     // NextTask("FFT2");
-
-    u1_t* buf_p = use_compression ? out->un.buf2 : out->un.buf;
-    u1_t* bp = buf_p;
-
-    if (!wf->fft_used_limit) wf->fft_used_limit = wf->fft_used;
 
     // zero-out the DC component in lowest bins (around -90 dBFS)
     // otherwise when scrolling wf it will move but then not continue at the new location
@@ -1230,6 +1309,7 @@ static void compute_frame(int rx_chan) {
 #endif
         }
     }
+    } // !ext_pwr
 
     // fixme proper power-law scaling..
 
@@ -1293,7 +1373,7 @@ static void compute_frame(int rx_chan) {
 #ifdef WF_SPEC_INV_DEBUG
                 if (wf->trigger) real_printf("%d|%d ", i, wf->drop_sample[i]);
 #endif
-                pwr_out[i] = pwr[wf->drop_sample[i]];
+                pwr_out[i] = pwr_p[wf->drop_sample[i]];
             }
         }
         else {
@@ -1305,7 +1385,7 @@ static void compute_frame(int rx_chan) {
 #endif
 
             for (i = 0; i < wf->fft_used_limit; i++) {
-                p = pwr[i];
+                p = pwr_p[i];
                 bin = wf->fft2wf_map[i];
                 if (bin >= WF_WIDTH || bin < 0) {
                     if (wf->new_map) {

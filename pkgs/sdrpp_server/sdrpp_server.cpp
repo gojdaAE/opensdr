@@ -36,6 +36,12 @@ Boston, MA  02110-1301, USA.
 #include <poll.h>
 #include <errno.h>
 
+#ifdef _WIN32
+#define SDRPP_CLOSESOCK(s) closesocket((SOCKET)(s))
+#else
+#define SDRPP_CLOSESOCK(s) close(s)
+#endif
+
 //hf+ sdr://143.178.161.182:5555
 //rtl sdr://94.208.173.143:5555
 
@@ -185,7 +191,7 @@ void sdrpp_accept(int sock_fd)
         #ifdef CAMP
         #else
             if (rxc->busy) {
-                close(sock_fd);
+                SDRPP_CLOSESOCK(sock_fd);
                 return;
             }
         #endif
@@ -240,7 +246,7 @@ void sdrpp_accept(int sock_fd)
     di.MinimumIQDecimation = 1;               // 0        2
     di.ForcedIQFormat = 1;                     // 0        1
     sdrpp_prf("sdrpp_accept send SpyServerDeviceInfo=%d\n", sizeof(di));
-    send(sock_fd, &di, sizeof(di), 0);
+    send(sock_fd, (const char*)&di, sizeof(di), 0);
 
 // hf+
 //0000: a406 0002 0100 0000 0000 0000 0000 0000 2400 0000 0100 0000 0000 0000 1009 0500  ................$...............
@@ -275,14 +281,14 @@ void sdrpp_accept(int sock_fd)
     cs.MinimumFFTCenterFrequency = f_min;         // 25M      330k
     cs.MaximumFFTCenterFrequency = f_max;          // 1799M    1700M-82.5k
     sdrpp_prf("sdrpp_accept send SpyServerClientSync=%d\n", sizeof(cs));
-    send(sock_fd, &cs, sizeof(cs), 0);
+    send(sock_fd, (const char*)&cs, sizeof(cs), 0);
 }
 
 // client => server
 void sdrpp_in(int sock_fd)
 {
     u1_t buf[1024];
-    int bytes_in = recv(sock_fd, buf, sizeof(buf), 0);
+    int bytes_in = recv(sock_fd, (char*)buf, sizeof(buf), 0);
     if (bytes_in <= 0) {
         return;  // Connection closed or error
     }
@@ -569,7 +575,7 @@ void sdrpp_out(int sock_fd, void *ev_data)
                 out->buf16[j].q = q;
             #endif
         }
-        send(sock_fd, &out16, out_bytes, 0);
+        send(sock_fd, (const char*)&out16, out_bytes, 0);
     #else
         for (int j = 0; j < num_samps; j++, in++) {
             u1_t i = in->i & 0xff;
@@ -583,7 +589,7 @@ void sdrpp_out(int sock_fd, void *ev_data)
                 out->buf8[j].q = q;
             #endif
         }
-        send(sock_fd, &out8, out_bytes, 0);
+        send(sock_fd, (const char*)&out8, out_bytes, 0);
     #endif
 
 }
@@ -606,7 +612,7 @@ static void handle_client_connection(void *param)
         // Check for socket errors or closure
         int error = 0;
         socklen_t len = sizeof(error);
-        if (getsockopt(sock_fd, SOL_SOCKET, SO_ERROR, &error, &len) == 0 && error != 0) {
+        if (getsockopt(sock_fd, SOL_SOCKET, SO_ERROR, (char*)&error, &len) == 0 && error != 0) {
             break;
         }
         
@@ -635,7 +641,7 @@ static void handle_client_connection(void *param)
         }
     #endif
     
-    close(sock_fd);
+    SDRPP_CLOSESOCK(sock_fd);
 }
 
 static void sdrpp_server_listen(void *param)
@@ -652,7 +658,7 @@ static void sdrpp_server_listen(void *param)
     
     // Allow socket reuse
     int opt = 1;
-    setsockopt(server_sock_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    setsockopt(server_sock_fd, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
     
     // Bind to port 5555
     memset(&server_addr, 0, sizeof(server_addr));
@@ -662,7 +668,7 @@ static void sdrpp_server_listen(void *param)
     
     if (bind(server_sock_fd, (struct sockaddr *)&server_addr, sizeof(server_addr)) < 0) {
         lprintf("sdrpp_server: bind failed\n");
-        close(server_sock_fd);
+        SDRPP_CLOSESOCK(server_sock_fd);
         server_sock_fd = -1;
         return;
     }
@@ -670,7 +676,7 @@ static void sdrpp_server_listen(void *param)
     // Listen for connections
     if (listen(server_sock_fd, 5) < 0) {
         lprintf("sdrpp_server: listen failed\n");
-        close(server_sock_fd);
+        SDRPP_CLOSESOCK(server_sock_fd);
         server_sock_fd = -1;
         return;
     }

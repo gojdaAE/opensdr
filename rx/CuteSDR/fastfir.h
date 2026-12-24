@@ -33,7 +33,10 @@ public:
 
 private:
     int m_instance;
+    void InitCICCoeffs();
     bool m_do_CIC_comp;
+    int m_cic_osr;
+    int m_cic_rate;
 
     TYPEREAL m_FLoCut;
     TYPEREAL m_FHiCut;

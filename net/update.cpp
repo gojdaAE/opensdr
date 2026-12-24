@@ -414,7 +414,11 @@ static bool download_release(conn_t* conn, bool report, const release_t& release
 static bool update_dir_create()
 {
     std::string dir = update_dir();
+#ifdef _WIN32
+    if (win32_mkdir_compat(dir.c_str(), 0755) == 0 || errno == EEXIST)
+#else
     if (mkdir(dir.c_str(), 0755) == 0 || errno == EEXIST)
+#endif
         return true;
 
     lprintf("UPDATE: unable to create %s: %s\n", dir.c_str(), strerror(errno));

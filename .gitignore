@@ -1,6 +1,14 @@
 app/a.out
 *.zip
+*.exe
+*.dll
+*.tmp
+*.log
 build
 build-native
+build-win
+dist-win
+kiwi.data
+svo888.conf
 debug
 node_modules

@@ -21,6 +21,11 @@ endif(NOT CMAKE_BUILD_TYPE)
 # set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE)
 set(CMAKE_CXX_STANDARD 11)
 
+if(WIN32)
+    add_compile_definitions(_GNU_SOURCE __USE_MINGW_ANSI_STDIO=1 FD_SETSIZE=1024)
+    add_compile_options(-include "${UPSTREAM_DIR}/win32/include/win32_posix.h")
+endif()
+
 set(CMAKE_CXX_FLAGS "-Wall -fsingle-precision-constant -ffast-math -pthread")
 set(CMAKE_CXX_FLAGS_DEBUG "-g -O0")
 set(CMAKE_CXX_FLAGS_RELEASE "-g -O3")
@@ -29,7 +34,17 @@ set(CMAKE_C_FLAGS "-Wall -fsingle-precision-constant -ffast-math")
 set(CMAKE_C_FLAGS_DEBUG "-g -O0")
 set(CMAKE_C_FLAGS_RELEASE "-g -O3")
 
-set(PLATFORM_INC zynq)
+if(WIN32)
+    set(PLATFORM_INC "${UPSTREAM_DIR}/win32/include" "${UPSTREAM_DIR}/win32" zynq)
+    set(SDRPLAY_INC_DIR "C:/Program Files/SDRplay/API/inc")
+    if(EXISTS "${SDRPLAY_INC_DIR}/sdrplay_api.h")
+        message(STATUS "Found SDRplay API v3 headers: ${SDRPLAY_INC_DIR}")
+        list(APPEND PLATFORM_INC "${SDRPLAY_INC_DIR}")
+        add_compile_definitions(HAVE_SDRPLAY_API)
+    endif()
+else()
+    set(PLATFORM_INC zynq)
+endif()
 if(NATIVE_HARNESS)
     set(PLATFORM_SRCS
         "${UPSTREAM_DIR}/native/eeprom.cpp"
@@ -38,6 +53,12 @@ if(NATIVE_HARNESS)
         "${UPSTREAM_DIR}/zynq/leds.cpp"
         "${UPSTREAM_DIR}/zynq/timer.cpp"
     )
+    if(WIN32)
+        list(APPEND PLATFORM_SRCS
+            "${UPSTREAM_DIR}/win32/win_compat.cpp"
+            "${UPSTREAM_DIR}/win32/sdrplay_bridge.cpp"
+        )
+    endif()
 else()
     file(GLOB PLATFORM_SRCS
         "${UPSTREAM_DIR}/zynq/*.cpp"
@@ -67,8 +88,10 @@ INCLUDE(GNUInstallDirs)
 pkg_check_modules(FFTW3 REQUIRED fftw3f)
 pkg_check_modules(ZLIB REQUIRED zlib)
 pkg_check_modules(FDKAAC REQUIRED fdk-aac)
-pkg_check_modules(GPS REQUIRED libgps)
-pkg_check_modules(UNWIND REQUIRED libunwind)
+if(NOT WIN32)
+    pkg_check_modules(GPS REQUIRED libgps)
+    pkg_check_modules(UNWIND REQUIRED libunwind)
+endif()
 pkg_check_modules(SQLite3 REQUIRED sqlite3)
 pkg_check_modules(CURL REQUIRED libcurl)
 pkg_check_modules(SSL REQUIRED openssl)
@@ -79,7 +102,7 @@ else()
     set(CONFIG_LIBRARIES "/usr/lib/libconfig++.a")
 endif()
 
-if(EMULATOR)
+if(EMULATOR AND NOT WIN32)
     find_library(CRYPT_LIBRARY crypt REQUIRED)
 endif()
 
@@ -277,30 +300,56 @@ target_include_directories(websdr.bin PUBLIC
     "${UPSTREAM_DIR}/pkgs/mqtt-c/"
 )
 
-target_include_directories(websdr.bin PUBLIC ${FFTW3_INCLUDE_DIRS})
+target_include_directories(websdr.bin PUBLIC ${FFTW3_INCLUDE_DIRS} ${CURL_INCLUDE_DIRS} ${SSL_INCLUDE_DIRS} ${FDKAAC_INCLUDE_DIRS} ${ZLIB_INCLUDE_DIRS} ${CONFIG_INCLUDE_DIRS})
 
 target_link_directories(websdr.bin PUBLIC
     ${GLFW3_LIBRARY_DIRS}
+    ${FFTW3_LIBRARY_DIRS}
+    ${ZLIB_LIBRARY_DIRS}
+    ${FDKAAC_LIBRARY_DIRS}
+    ${CONFIG_LIBRARY_DIRS}
+    ${CURL_LIBRARY_DIRS}
+    ${SSL_LIBRARY_DIRS}
 )
 
-target_link_libraries(websdr.bin PRIVATE
-    libfftw3f.a libfftw3f_threads.a
-    ${ZLIB_LIBRARIES}
-    ${GPS_LIBRARIES}
-    ${FDKAAC_LIBRARIES}
-    ${UNWIND_LIBRARIES}
-    ${CONFIG_LIBRARIES}
-    ${CURL_LIBRARIES}
-    ${SSL_LIBRARIES}
-)
+if(WIN32)
+    set_target_properties(websdr.bin PROPERTIES OUTPUT_NAME "websdr")
+    target_link_libraries(websdr.bin PRIVATE
+        ${FFTW3_LIBRARIES}
+        fftw3f_threads
+        ${ZLIB_LIBRARIES}
+        ${FDKAAC_LIBRARIES}
+        ${CONFIG_LIBRARIES}
+        ${CURL_LIBRARIES}
+        ${SSL_LIBRARIES}
+        ws2_32
+        iphlpapi
+        bcrypt
+        winmm
+        pthread
+    )
+else()
+    target_link_libraries(websdr.bin PRIVATE
+        libfftw3f.a libfftw3f_threads.a
+        ${ZLIB_LIBRARIES}
+        ${GPS_LIBRARIES}
+        ${FDKAAC_LIBRARIES}
+        ${UNWIND_LIBRARIES}
+        ${CONFIG_LIBRARIES}
+        ${CURL_LIBRARIES}
+        ${SSL_LIBRARIES}
+    )
+endif()
 
-if(EMULATOR)
+if(EMULATOR AND NOT WIN32)
     target_link_libraries(websdr.bin PRIVATE ${CRYPT_LIBRARY})
 endif()
 
 if(NATIVE_HARNESS)
     target_compile_definitions(websdr.bin PUBLIC NATIVE_HARNESS)
+endif()
 
+if(NATIVE_HARNESS AND NOT WIN32)
     enable_testing()
     add_executable(test_super_nr tests/test_super_nr.c
         "${UPSTREAM_DIR}/rx/super_nr/super_nr.c")
@@ -389,13 +438,19 @@ if (${CURRENT_MONTH_DAY} MATCHES "^0[0-9].*")
     string(SUBSTRING ${CURRENT_MONTH_DAY} 1 3 CURRENT_MONTH_DAY)
 endif()
 
-set(DIR_DATA /tmp/kiwi.data)
-if(NATIVE_HARNESS)
-    set(RUNTIME_CFG_DIR "${PROJECT_BINARY_DIR}/config")
-    set(RUNTIME_SAMPLES_DIR "${PROJECT_BINARY_DIR}/config/samples")
+if(WIN32)
+    set(DIR_DATA ./kiwi.data)
+    set(RUNTIME_CFG_DIR "./config")
+    set(RUNTIME_SAMPLES_DIR "./config/samples")
 else()
-    set(RUNTIME_CFG_DIR "/root/config")
-    set(RUNTIME_SAMPLES_DIR "/media/mmcblk0p1/config/samples")
+    set(DIR_DATA /tmp/kiwi.data)
+    if(NATIVE_HARNESS)
+        set(RUNTIME_CFG_DIR "${PROJECT_BINARY_DIR}/config")
+        set(RUNTIME_SAMPLES_DIR "${PROJECT_BINARY_DIR}/config/samples")
+    else()
+        set(RUNTIME_CFG_DIR "/root/config")
+        set(RUNTIME_SAMPLES_DIR "/media/mmcblk0p1/config/samples")
+    endif()
 endif()
 
 # Generate a version file based on year and month day
@@ -516,7 +571,7 @@ foreach(file ${FILES_EMBED_FILES})
     file(MAKE_DIRECTORY "${PROJECT_BINARY_DIR}/htdoc/${FOLDER}")
 
     LIST(APPEND FILES_EMBED_FILES_OUTPUT ${PROJECT_BINARY_DIR}/htdoc/${target_path})
-    if(${file} MATCHES "\\.css$" AND NOT ${CMAKE_BUILD_TYPE} STREQUAL "Debug")
+    if(MINIFY_COMMAND AND ${file} MATCHES "\\.css$" AND NOT ${CMAKE_BUILD_TYPE} STREQUAL "Debug")
         add_custom_command(
             OUTPUT ${PROJECT_BINARY_DIR}/htdoc/${target_path}
             DEPENDS ${UPSTREAM_DIR}/web/${file}
@@ -525,7 +580,7 @@ foreach(file ${FILES_EMBED_FILES})
                 -o ${PROJECT_BINARY_DIR}/htdoc/${target_path} # Destination path in build directory
             COMMENT "Minify CSS ${file} to ${target_path}"
         )
-    elseif(${file} MATCHES "\\.js$" AND NOT ${CMAKE_BUILD_TYPE} STREQUAL "Debug")
+    elseif(MINIFY_COMMAND AND ${file} MATCHES "\\.js$" AND NOT ${CMAKE_BUILD_TYPE} STREQUAL "Debug")
         add_custom_command(
             OUTPUT ${PROJECT_BINARY_DIR}/htdoc/${target_path}
             DEPENDS ${UPSTREAM_DIR}/web/${file}
@@ -534,7 +589,7 @@ foreach(file ${FILES_EMBED_FILES})
                 -o ${PROJECT_BINARY_DIR}/htdoc/${target_path} # Destination path in build directory
             COMMENT "Minify JS ${file} to ${target_path}"
         )
-    elseif(${file} MATCHES "\\.html$" AND NOT ${CMAKE_BUILD_TYPE} STREQUAL "Debug")
+    elseif(MINIFY_COMMAND AND ${file} MATCHES "\\.html$" AND NOT ${CMAKE_BUILD_TYPE} STREQUAL "Debug")
         add_custom_command(
             OUTPUT ${PROJECT_BINARY_DIR}/htdoc/${target_path}
             DEPENDS ${UPSTREAM_DIR}/web/${file}
@@ -627,17 +682,19 @@ foreach(file ${config_FILES})
 endforeach()
 add_custom_target(copy_config_target DEPENDS ${FILES_CONFIG_OUTPUT})
 
-add_custom_command(
-    COMMAND ${CMAKE_COMMAND} -E copy
-        ${UPSTREAM_DIR}/extensions/DRM/FDK-AAC/lib/arm32/libfdk-aac.so.2.0.1
-        ${PROJECT_BINARY_DIR}/libfdk-aac.so
-    OUTPUT ${PROJECT_BINARY_DIR}/libfdk-aac.so
-    COMMENT "Copying libfdk-aac.so to build directory"
-)
-add_custom_target(copy_libfdk_target DEPENDS ${PROJECT_BINARY_DIR}/libfdk-aac.so)
+if(NOT WIN32)
+    add_custom_command(
+        COMMAND ${CMAKE_COMMAND} -E copy
+            ${UPSTREAM_DIR}/extensions/DRM/FDK-AAC/lib/arm32/libfdk-aac.so.2.0.1
+            ${PROJECT_BINARY_DIR}/libfdk-aac.so
+        OUTPUT ${PROJECT_BINARY_DIR}/libfdk-aac.so
+        COMMENT "Copying libfdk-aac.so to build directory"
+    )
+    add_custom_target(copy_libfdk_target DEPENDS ${PROJECT_BINARY_DIR}/libfdk-aac.so)
+    add_dependencies(websdr.bin copy_libfdk_target)
+endif()
 
 add_dependencies(websdr.bin copy_config_target)
-add_dependencies(websdr.bin copy_libfdk_target)
 
 # Function to download the file only if it's outdated or doesn't exist
 function(download_if_needed url local_file)
@@ -652,7 +709,13 @@ function(download_if_needed url local_file)
 
     # Fetch the remote file's modification time
     file(DOWNLOAD "${url}" "${local_file}.tmp" STATUS status)
-    if(NOT status EQUAL 0)
+    list(GET status 0 status_code)
+    if(NOT status_code EQUAL 0)
+        file(REMOVE "${local_file}.tmp")
+        if(EXISTS "${local_file}")
+            message(WARNING "Failed to download ${url} (${status}); using existing ${local_file}")
+            return()
+        endif()
         message(FATAL_ERROR "Failed to download file: ${status}")
     endif()
 
@@ -672,7 +735,12 @@ endfunction()
 
 download_if_needed("http://www.eibispace.de/dx/sked-a26.csv" ${PROJECT_BINARY_DIR}/sked-current.csv)
 
-add_executable(eibi_proc ${UPSTREAM_DIR}/pkgs/EiBi/eibi_proc.cpp)
+if(WIN32)
+    add_executable(eibi_proc ${UPSTREAM_DIR}/pkgs/EiBi/eibi_proc.cpp ${UPSTREAM_DIR}/win32/win_compat.cpp)
+    target_link_libraries(eibi_proc PRIVATE ws2_32 iphlpapi bcrypt winmm)
+else()
+    add_executable(eibi_proc ${UPSTREAM_DIR}/pkgs/EiBi/eibi_proc.cpp)
+endif()
 target_include_directories(eibi_proc PUBLIC
     "."
     ${PLATFORM_INC}
@@ -708,7 +776,7 @@ target_include_directories(eibi_proc PUBLIC
 )
 
 add_custom_command(
-    COMMAND ${PROJECT_BINARY_DIR}/eibi_proc ${PROJECT_BINARY_DIR}/sked-current.csv ${PROJECT_BINARY_DIR}/EiBi.h
+    COMMAND $<TARGET_FILE:eibi_proc> ${PROJECT_BINARY_DIR}/sked-current.csv ${PROJECT_BINARY_DIR}/EiBi.h
     WORKING_DIRECTORY ${UPSTREAM_DIR}
     OUTPUT ${PROJECT_BINARY_DIR}/EiBi.h
     DEPENDS ${PROJECT_BINARY_DIR}/sked-current.csv eibi_proc
@@ -717,13 +785,15 @@ add_custom_command(
 add_custom_target(eibi_gen_target DEPENDS ${PROJECT_BINARY_DIR}/EiBi.h)
 add_dependencies(websdr.bin eibi_gen_target)
 
-set(DEBUG_FILE "websdr.dbg")
-set(TARGET_FILE "$<TARGET_FILE:websdr.bin>")
+if(NOT WIN32)
+    set(DEBUG_FILE "websdr.dbg")
+    set(TARGET_FILE "$<TARGET_FILE:websdr.bin>")
 
-add_custom_command(
-    TARGET websdr.bin POST_BUILD
-    COMMAND ${CMAKE_OBJCOPY} --only-keep-debug ${TARGET_FILE} ${DEBUG_FILE}
-    COMMAND ${CMAKE_STRIP} ${TARGET_FILE}
-    COMMAND ${CMAKE_OBJCOPY} --add-gnu-debuglink=${DEBUG_FILE} ${TARGET_FILE}
-    COMMENT "Stripping binary and saving debug symbols"
-)
+    add_custom_command(
+        TARGET websdr.bin POST_BUILD
+        COMMAND ${CMAKE_OBJCOPY} --only-keep-debug ${TARGET_FILE} ${DEBUG_FILE}
+        COMMAND ${CMAKE_STRIP} ${TARGET_FILE}
+        COMMAND ${CMAKE_OBJCOPY} --add-gnu-debuglink=${DEBUG_FILE} ${TARGET_FILE}
+        COMMENT "Stripping binary and saving debug symbols"
+    )
+endif()

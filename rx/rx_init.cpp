@@ -123,7 +123,7 @@ void cfg_adm_transition() {
 }
 
 int inactivity_timeout_mins, ip_limit_mins;
-int S_meter_cal, waterfall_cal;
+int S_meter_cal, waterfall_cal, wf_speed_max;
 double ui_srate, ui_srate_kHz, freq_offset_kHz, freq_offmax_kHz;
 int kiwi_reg_lo_kHz, kiwi_reg_hi_kHz;
 float max_thr;
@@ -137,6 +137,7 @@ TYPEREAL DC_offset_I, DC_offset_Q;
 
 #define WATERFALL_CALIBRATION_DEFAULT -13
 #define SMETER_CALIBRATION_DEFAULT    -13
+#define WF_SPEED_MAX_DEFAULT          35
 static int snr_interval[] = { 0, 1, 4, 6, 24 };
 
 void update_freqs(bool* update_cfg) {
@@ -280,6 +281,9 @@ void update_vars_from_config(bool called_at_init) {
 
     S_meter_cal = cfg_default_int("S_meter_cal", SMETER_CALIBRATION_DEFAULT, &update_cfg);
     waterfall_cal = cfg_default_int("waterfall_cal", WATERFALL_CALIBRATION_DEFAULT, &update_cfg);
+    wf_speed_max = cfg_default_int("wf_speed_max", WF_SPEED_MAX_DEFAULT, &update_cfg);
+    if (wf_speed_max < 5) wf_speed_max = 5;
+    if (wf_speed_max > 60) wf_speed_max = 60;
     cfg_default_bool("contact_admin", true, &update_cfg);
     cfg_default_int("chan_no_pwd", 0, &update_cfg);
     cfg_default_int("clk_adj", 0, &update_cfg);

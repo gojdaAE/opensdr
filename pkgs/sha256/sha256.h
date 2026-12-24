@@ -17,13 +17,13 @@
 
 /**************************** DATA TYPES ****************************/
 typedef unsigned char BYTE;             // 8-bit byte
-typedef unsigned int  WORD;             // 32-bit word, change to "long" for 16-bit machines
+typedef unsigned int  SHA256_WORD;      // 32-bit word, avoids conflict with Win32 WORD (16-bit)
 
 typedef struct {
 	BYTE data[64];
-	WORD datalen;
+	SHA256_WORD datalen;
 	unsigned long long bitlen;
-	WORD state[8];
+	SHA256_WORD state[8];
 } SHA256_CTX;
 
 /*********************** FUNCTION DECLARATIONS **********************/

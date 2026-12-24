@@ -49,7 +49,11 @@ char* current_authkey;
 
 char* kiwi_authkey() {
     u4_t u[8];
+#ifdef _WIN32
+    int n = win32_urandom(u, 32);
+#else
     int n = kiwi_file_read("kiwi_authkey", "/dev/urandom", (char*)u, 32);
+#endif
     check(n == 32);
     char* s;
     asprintf(&s, "%08x%08x%08x%08x%08x%08x%08x%08x", u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7]);
@@ -106,11 +110,36 @@ bool kiwi_crypt_file_read(const char* fn, int* seq, char** salt, char** hash) {
     return true;
 }
 
+#ifdef _WIN32
+#include <openssl/sha.h>
+static char* win32_crypt_sha512(const char* key, const char* salt_s) {
+    static char out[N_ENCRYPTED + 1];
+    static const char b64[] = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    unsigned char digest[SHA512_DIGEST_LENGTH];
+    SHA512_CTX ctx;
+    SHA512_Init(&ctx);
+    SHA512_Update(&ctx, salt_s, strlen(salt_s));
+    SHA512_Update(&ctx, key, strlen(key));
+    SHA512_Final(digest, &ctx);
+    char hash[N_HASH + 1];
+    for (int i = 0; i < N_HASH; i++) {
+        hash[i] = b64[digest[i % SHA512_DIGEST_LENGTH] & 0x3f];
+    }
+    hash[N_HASH] = '\0';
+    snprintf(out, sizeof(out), "%s%s", salt_s, hash);
+    return out;
+}
+#endif
+
 char* kiwi_crypt_generate(const char* key, int seq) {
     if (key == NULL) key = "";
 
     u1_t u[N_SALT];
+#ifdef _WIN32
+    int n = win32_urandom(u, N_SALT);
+#else
     int n = kiwi_file_read("kiwi_crypt_generate", "/dev/urandom", (char*)u, N_SALT);
+#endif
     check(n == N_SALT);
 
     // map bottom 6-bits of each random byte into salt dictionary space: [a-zA-Z0-9./]
@@ -128,11 +157,15 @@ char* kiwi_crypt_generate(const char* key, int seq) {
     printf("kiwi_crypt_generate: salt=<%s>\n", salt);
     char *salt_s, *encr = NULL;
     asprintf(&salt_s, "$%s$%s$", HASH_FUNC_SHA_512, salt);
+#ifdef _WIN32
+    encr = win32_crypt_sha512(key, salt_s);
+#else
     encr = crypt(key, salt_s);
+#endif
     free(salt_s);
 
     if (encr == NULL || strlen(encr) != N_ENCRYPTED) {
-        printf("kiwi_crypt_generate ERROR: encr=%p sl=%d\n", encr, encr ? strlen(encr) : 0);
+        printf("kiwi_crypt_generate ERROR: encr=%p sl=%d\n", encr, encr ? (int)strlen(encr) : 0);
         return NULL;
     }
 
@@ -148,11 +181,15 @@ bool kiwi_crypt_validate(const char* key, char* salt, char* hash_o) {
 
     char *salt_s, *encrypted = NULL;
     asprintf(&salt_s, "$%s$%s$", HASH_FUNC_SHA_512, salt);
+#ifdef _WIN32
+    encrypted = win32_crypt_sha512(key, salt_s);
+#else
     encrypted = crypt(key, salt_s);
+#endif
     free(salt_s);
 
     if (encrypted == NULL || strlen(encrypted) != N_ENCRYPTED) {
-        printf("kiwi_crypt_validate ERROR: encrypted=%p strlen=%d\n", encrypted, encrypted ? strlen(encrypted) : 0);
+        printf("kiwi_crypt_validate ERROR: encrypted=%p strlen=%d\n", encrypted, encrypted ? (int)strlen(encrypted) : 0);
         return false;
     }
 

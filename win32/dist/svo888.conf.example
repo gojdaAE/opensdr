@@ -1,0 +1,50 @@
+# ============================================================
+#  SVO-888 Native Windows Server — Configuration
+#  Настраивается через /admin (вкладка SDR) или вручную.
+#  Перечитывается автоматически при каждом Restart сервера.
+# ============================================================
+
+# Порт веб-интерфейса (http://127.0.0.1:8073/ и /admin)
+WEBSDR_HARNESS_PORT=8073
+
+# Источник IQ: auto (SDRplay -> TCP -> synth), sdrplay, tcp, synth
+SOFT_IQ_SRC=auto
+
+# Центральная частота (Гц) и частота дискретизации (Гц)
+# Примеры: 2000000 (2 MSPS), 6000000 (6 MSPS), 8000000 (8 MSPS), 10000000 (10 MSPS)
+SOFT_IQ_CF=8000000
+SOFT_IQ_SR=10000000
+
+# Слоты пользователей (до 128)
+SOFT_IQ_RX_CHANS=100
+SOFT_IQ_WF_CHANS=100
+
+# Общий по-зумовый FFT водопада (1 = отдельный точный FFT на каждый зум z0..z13, 0 = per-user DDC)
+SOFT_WF_PYRAMID=1
+# Потоки FFTW для глубоких зумов (1..6)
+SOFT_WF_FFT_THREADS=3
+# Оконная функция водопада: bh (Blackman-Harris -92 дБ), blackman (-58 дБ), hann
+SOFT_WF_WIN=bh
+
+# Обработка IQ
+SOFT_IQ_DCBLOCK=1          # 1 = убирать DC-палку по центру, 0 = выкл
+SOFT_IQ_GAIN_DB=0          # программный сдвиг усиления в дБ
+SOFT_IQ_PREBUF_MS=80       # буфер стабилизатора аудио в мс (20..250)
+
+# Настройки SDRplay API v3 (RSP1 / MSI.SDR / RSP1A / RSPdx)
+SDRPLAY_USB=bulk           # bulk (стабильно на 10 MSPS, 0 дропов) или isoch
+SDRPLAY_BW=0               # 0 = авто (или 200, 300, 600, 1536, 5000, 6000, 7000, 8000 кГц)
+SDRPLAY_LNA=0              # состояние LNA (0 = макс. усиление, больше = ослабление)
+SDRPLAY_AGC=0              # 0 = ручной стабильный IFGR (без скачков на ВФ), 1 = AGC
+SDRPLAY_AGC_SETPOINT=-30   # целевой уровень AGC (dBFS)
+SDRPLAY_IF_GR=32           # ручное ослабление IF (20..59 дБ, меньше = громче)
+SDRPLAY_ANT=A              # антенный вход (A / B / C / HiZ)
+SDRPLAY_NOTCH=0            # режекторный MW/FM фильтр (0/1)
+SDRPLAY_DAB_NOTCH=0        # режекторный DAB фильтр (0/1)
+SDRPLAY_BIAST=0            # питание LNA по кабелю Bias-T (0/1)
+SDRPLAY_PPM=0              # коррекция частоты в ppm
+SDRPLAY_SERIAL=            # серийник конкретного SDRplay (пусто = первый найденный)
+
+# Резервный вход IQ по TCP (GNU Radio / SoapySDR)
+SOFT_IQ_PORT=5000          # 0 = отключить TCP-приёмник
+SOFT_IQ_FMT=cf32           # cf32 (float32 I/Q) или cs16 (int16 I/Q)

@@ -1895,7 +1895,7 @@ function get_visible_freq_range()
 	      span = srate;
 	   } else
 	   if (ext_mode(cur_mode).LSB_SAL) {
-	      off = 0;
+	      off = -srate/4;
 	      span = srate/2;
 	   } else {
 	      off = srate/4;
@@ -2493,8 +2493,9 @@ function canvas_get_carfreq_offset(relativeX, incl_PBO)
    if (wf.audioFFT_active) {
       var cur = center_freq + demodulators[0].offset_frequency;
       var iq = ext_is_IQ_or_stereo_curmode();
-      norm -= iq? 0.5 : 0.25;
-      var incr = norm * audio_input_rate * (iq? 2 : 1);
+      var lsb = (!iq && ext_mode(cur_mode).LSB_SAL);
+      var incr = iq ? ((norm - 0.5) * 2.0 * audio_input_rate)
+                    : ((norm - (lsb ? 0.75 : 0.25)) * audio_input_rate);
       freq = cur + incr;
       //console.log('canvas_get_carfreq_offset(audioFFT) f='+ freq +' cur='+ cur +' incr='+ incr +' norm='+ norm);
    } else {
@@ -4329,7 +4330,7 @@ function wf_init_ready()
    
 	audioFFT_setup();
 
-	waterfall_ms = 900/wf_fps_max;
+	waterfall_ms = wf.audioFFT_active ? 16 : (900/wf_fps_max);
 	waterfall_timer = window.setInterval(waterfall_dequeue, waterfall_ms);
 	//console.log('waterfall_dequeue @ '+ waterfall_ms +' msec');
 	
@@ -4436,28 +4437,8 @@ function resize_wf_canvases()
 	spec.passband_canvas.style.width = new_width;
 	spec.passband_key = null;
 
-   // above width change clears canvas, so redraw
-   if (wf.audioFFT_active && !kiwi_isMobile()) {
-      var reason;
-      if (wf.no_wf) {
-         reason = 'when \"no_wf\" URL option used.';
-      } else {
-         if (wf_chans == 0) {
-            reason = 'because all waterfalls disabled<br>on this Device.';
-         } else {
-            reason = 'on channels '+ wf_chans_real +'-'+ (rx_chans-1) +' of Devices<br>' +
-               'configured for '+ rx_chans +' channels.';
-         }
-      }
-      
-      w3_innerHTML('id-annotation-div',
-         w3_div('w3-section w3-container',
-            w3_text('w3-large|color:cyan', 'Audio FFT<br>'),
-            w3_text('w3-small|color:cyan', 'Zoom waterfall not available<br>' + reason),
-            w3_text('w3-small|color:cyan', '<br>For details see the Kiwi forum.'
-            )
-         )
-      );
+   if (wf.audioFFT_active) {
+      w3_innerHTML('id-annotation-div', '');
    }
 
 /*
@@ -5107,7 +5088,31 @@ function waterfall_dequeue()
 	while (waterfall_queue.length != 0) {
          var now = Date.now();
 
-      if (!wf.no_sync) {
+      if (waterfall_queue[0].audioFFT) {
+         var behind = 0;
+         for (var qi = 0; qi < waterfall_queue.length; qi++) {
+            if (waterfall_queue[qi].seq < audio_ext_sequence) behind++;
+            else break;
+         }
+         while (behind > 8) {
+            waterfall_queue.shift();
+            behind--;
+         }
+         if (waterfall_queue.length == 0) return;
+
+         if (!wf.no_sync) {
+            if (audio_ext_sequence == 0 || waterfall_queue[0].seq > audio_ext_sequence + waterfall_delay) {
+               return;
+            }
+            if (behind <= 6 && afft.next_out_ms && now < afft.next_out_ms) {
+               return;
+            }
+         }
+         if (!afft.next_out_ms || (now - afft.next_out_ms) > 120) {
+            afft.next_out_ms = now;
+         }
+         afft.next_out_ms += (waterfall_queue[0].spacing || 33);
+      } else if (!wf.no_sync) {
          var seq = waterfall_queue[0].seq;
          var target = audio_ext_sequence + waterfall_delay;
          if (seq > target) {
@@ -5456,7 +5461,14 @@ function color_between(first, second, percent)
 
 var afft = {
    init: false,
-   comp_1x: false,
+   iq: false,
+   nfft: 0,
+   hop: 400,
+   hop_ms: 33,
+   hop_acc: 0,
+   primed: 0,
+   ring_pos: 0,
+   next_out_ms: 0,
    prev_lsb: false,
    audioFFT_dynload: {},
 
@@ -5465,14 +5477,24 @@ var afft = {
    i_im: 0,
    o_re: 0,
    o_im: 0,
-   window_512: [],
-   window_1k: [],
-   window_2k: [],
-   pwr_dB: [],
-   dBi: [],
+   win: 0,
+   ring_re: 0,
+   ring_im: 0,
+   scale: 1,
 
-   CUTESDR_MAX_VAL: 32767,
+   CUTESDR_MAX_VAL: 32767
 };
+
+function audioFFT_clear_ring()
+{
+   afft.primed = 0;
+   afft.hop_acc = 0;
+   afft.ring_pos = 0;
+   afft.next_out_ms = 0;
+   if (afft.ring_re) afft.ring_re.fill(0);
+   if (afft.ring_im) afft.ring_im.fill(0);
+   waterfall_queue.length = 0;
+}
 
 function audioFFT_setup()
 {
@@ -5486,15 +5508,6 @@ function audioFFT_setup()
       setmindb(1, last_AF_min_dB);
       update_maxmindb_sliders();
    }
-
-   // Hanning
-   var window = function(i, nsamp) {
-      return (0.5 - 0.5 * Math.cos((2 * Math.PI * i)/(nsamp-1)));
-   };
-
-   for (i = 0; i < 512; i++) afft.window_512[i] = window(i, 512);
-   for (i = 0; i < 1024; i++) afft.window_1k[i] = window(i, 1024);
-   for (i = 0; i < 2048; i++) afft.window_2k[i] = window(i, 2048);
 }
 
 function audioFFT_update()
@@ -5505,161 +5518,149 @@ function audioFFT_update()
    w3_innerHTML('id-nav-optbar-wf', 'WF');
    freqset_select();
 
-   // clear waterfall
    if (wf.audioFFT_clear_wf) {
+      audioFFT_clear_ring();
       wf_canvases.forEach(function(cv) {
          cv.ctx.fillStyle = "Black";
          cv.ctx.fillRect(0,0, cv.width,cv.height);
       });
       spec.need_clear_avg = true;
       wf.audioFFT_clear_wf = false;
-   
-      // colormap auto
-      if (wf.aper == kiwi.aper_e.auto) {
-         if (wf.audioFFT_active) wf.need_autoscale = 16;    // delay a bit before autoscaling
+
+      if (wf.aper == kiwi.aper_e.auto && wf.audioFFT_active) {
+         wf.need_autoscale = 16;
       }
    }
 }
 
-function wf_audio_FFT(audio_data, samps)
+function wf_audio_FFT(audio_data, samps, seq)
 {
-   if (!wf.audioFFT_active || !isDefined(cur_mode)) return;
-   
+   if (!wf.audioFFT_active || !isDefined(cur_mode) || samps <= 0) return;
    if (!kiwi_load_js_polled(afft.audioFFT_dynload, 'pkgs/js/Ooura_FFT32.js')) return;
-   
-   var i, j, k, ki;
-   
-   //console.log('iq='+ audio_mode_iq +' comp='+ audio_compression +' samps='+ samps);
 
+   var srate = Math.round(audio_input_rate || 12000);
    var iq = ext_is_IQ_or_stereo_curmode();
-   var lsb = ext_mode(cur_mode).LSB_SAL;
-   var fft_setup = (!afft.init || iq != afft.iq || audio_compression != afft.comp);
+   var lsb = (!iq && ext_mode(cur_mode).LSB_SAL);
+   var nfft = (srate >= 20000) ? 4096 : 2048; // ~5.86 Hz/bin, ~61 ms Blackman-Harris core
 
-   if (fft_setup) {
-      console.log('audio_FFT: SWITCHING iq='+ iq +' comp='+ audio_compression);
-      var type;
+   if (!afft.init || iq != afft.iq || nfft != afft.nfft) {
+      afft.nfft = nfft;
+      afft.iq = iq;
+      afft.hop = Math.max(128, Math.round(srate / 30)); // smooth 30 FPS
+      afft.hop_ms = 1000.0 * afft.hop / srate;
+
+      afft.win = new Float32Array(nfft);
+      for (var wi = 0; wi < nfft; wi++) {
+         var u = (2.0 * Math.PI * wi) / (nfft - 1);
+         afft.win[wi] = 0.35875 - 0.48829 * Math.cos(u)
+                      + 0.14128 * Math.cos(2.0 * u) - 0.01168 * Math.cos(3.0 * u);
+      }
+
+      afft.ring_re = new Float32Array(nfft);
+      afft.ring_im = new Float32Array(nfft);
+      afft.ring_pos = 0;
+      afft.primed = 0;
+      afft.hop_acc = 0;
+      afft.next_out_ms = 0;
+
       if (iq) {
-         type = 'complex';
-         afft.size = 1024;
-         afft.offt = ooura32.FFT(afft.size, {"type":"complex", "radix":4});
+         // Ooura complex FFT takes size = 2 * nfft floats for nfft complex points
+         afft.offt = ooura32.FFT(nfft * 2, {"type":"complex", "radix":4});
          afft.i_re = ooura32.vectorArrayFactory(afft.offt);
          afft.i_im = ooura32.vectorArrayFactory(afft.offt);
       } else {
-         type = 'real';
-         afft.size = audio_compression? (afft.comp_1x? 2048 : 1024) : 512;
-         afft.offt = ooura32.FFT(afft.size, {"type":"real", "radix":4});
+         afft.offt = ooura32.FFT(nfft, {"type":"real", "radix":4});
          afft.i_re = ooura32.scalarArrayFactory(afft.offt);
       }
       afft.o_re = ooura32.vectorArrayFactory(afft.offt);
       afft.o_im = ooura32.vectorArrayFactory(afft.offt);
-      //afft.scale = 10.0 * 2.0 / (afft.size * afft.size * afft.CUTESDR_MAX_VAL * afft.CUTESDR_MAX_VAL);
-      // FIXME: What's the correct value to use here? Adding the third afft.size was just arbitrary.
-      afft.scale = 10.0 * 2.0 / (afft.size * afft.size * afft.size * afft.CUTESDR_MAX_VAL * afft.CUTESDR_MAX_VAL);
-      
-      // do initial autoscale in case stored max/min values are unreasonable (UNLESS they were set from the URL)
+      afft.scale = 0.038 / (nfft * nfft * afft.CUTESDR_MAX_VAL * afft.CUTESDR_MAX_VAL);
+
       if (!afft.init && wf.aper != kiwi.aper_e.auto && wf_mm == '') {
          wf.need_autoscale = 16;
       }
-      
-      afft.iq = iq;
-      afft.comp = audio_compression;
       afft.init = true;
    }
 
-   if (fft_setup || (lsb != afft.prev_lsb)) {
-      for (i = 0; i < 1024; i++) afft.pwr_dB[i] = 0;
+   if (lsb != afft.prev_lsb) {
+      audioFFT_clear_ring();
       afft.prev_lsb = lsb;
    }
 
-   if (afft.iq) {
-      for (i = 0, j = 0; i < 1024; i += 2, j++) {
-         afft.i_re[j] = audio_data[i] * afft.window_512[j];
-         afft.i_im[j] = audio_data[i+1] * afft.window_512[j];
-      }
-      afft.offt.fft(afft.offt, afft.i_re.buffer, afft.i_im.buffer, afft.o_re.buffer, afft.o_im.buffer);
-      for (j = 0, k = 512; j < 256; j++, k++) {
-         var re = afft.o_re[j], im = afft.o_im[j];
-         var pwr = re*re + im*im;
-         var dB = 10.0 * Math.log10(pwr * afft.scale + 1e-30);
-         dB = Math.round(255 + dB);
-         afft.pwr_dB[k] = dB;
-      }
-      for (j = 256, k = 256; j < 512; j++, k++) {
-         var re = afft.o_re[j], im = afft.o_im[j];
-         var pwr = re*re + im*im;
-         var dB = 10.0 * Math.log10(pwr * afft.scale + 1e-30);
-         dB = Math.round(255 + dB);
-         afft.pwr_dB[k] = dB;
-      }
-      waterfall_queue.push({ data:afft.pwr_dB, audioFFT:1, seq:0, spacing:0 });
-   } else {
-      if (audio_compression) {
-         if (afft.comp_1x) {
-            // 2048 real samples done as 1x 2048-pt FFT
-            for (i = 0; i < 2048; i++) {
-               afft.i_re[i] = audio_data[i] * afft.window_2k[i];
-            }
-            afft.offt.fft(afft.offt, afft.i_re.buffer, afft.o_re.buffer, afft.o_im.buffer);
-            if (lsb)
-               k = 512, ki = -1;
-            else
-               k = 256, ki = +1;
-            for (j = 0; j < 1024; j++) {
-               var re = afft.o_re[j], im = afft.o_im[j];
-               var pwr = re*re + im*im;
-               afft.dBi[j&1] = Math.round(255 + (10.0 * Math.log10(pwr * afft.scale + 1e-30)));
-               if (j & 1) {
-                  afft.pwr_dB[k] = Math.max(afft.dBi[0], afft.dBi[1]);
-                  k += ki;
-               }
-            }
-         } else {
-            // 2048 real samples done as 2x 1024-pt FFTs
-            for (i = 0; i < 1024; i++) {
-               afft.i_re[i] = audio_data[i] * afft.window_1k[i];
-            }
-            afft.offt.fft(afft.offt, afft.i_re.buffer, afft.o_re.buffer, afft.o_im.buffer);
-            if (lsb)
-               k = 512, ki = -1;
-            else
-               k = 256, ki = +1;
-            for (j = 0; j < 512; j++, k += ki) {
-               var re = afft.o_re[j], im = afft.o_im[j];
-               var pwr = re*re + im*im;
-               afft.pwr_dB[k] = Math.round(255 + (10.0 * Math.log10(pwr * afft.scale + 1e-30)));
-            }
-            waterfall_queue.push({ data:afft.pwr_dB, audioFFT:1, seq:0, spacing:0 });
-      
-            for (i = 1024; i < 2048; i++) {
-               afft.i_re[i] = audio_data[i] * afft.window_2k[i-1024];
-            }
-            afft.offt.fft(afft.offt, afft.i_re.buffer, afft.o_re.buffer, afft.o_im.buffer);
-            if (lsb)
-               k = 512, ki = -1;
-            else
-               k = 256, ki = +1;
-            for (j = 0; j < 512; j++, k += ki) {
-               var re = afft.o_re[j], im = afft.o_im[j];
-               var pwr = re*re + im*im;
-               afft.pwr_dB[k] = Math.round(255 + (10.0 * Math.log10(pwr * afft.scale + 1e-30)));
-            }
-         }
-         waterfall_queue.push({ data:afft.pwr_dB, audioFFT:1, seq:0, spacing:0 });
+   var mask = nfft - 1;
+   var min_prime = nfft >> 2;
+   var nframes = iq ? (samps >> 1) : samps;
+
+   for (var m = 0; m < nframes; m++) {
+      if (iq) {
+         afft.ring_re[afft.ring_pos] = audio_data[2 * m];
+         afft.ring_im[afft.ring_pos] = audio_data[2 * m + 1];
       } else {
-         for (i = 0; i < 512; i++) {
-            afft.i_re[i] = audio_data[i] * afft.window_512[i];
+         afft.ring_re[afft.ring_pos] = audio_data[m];
+      }
+      afft.ring_pos = (afft.ring_pos + 1) & mask;
+      if (afft.primed < nfft) afft.primed++;
+      afft.hop_acc++;
+
+      if (afft.hop_acc >= afft.hop && afft.primed >= min_prime) {
+         afft.hop_acc = 0;
+         var rp = afft.ring_pos;
+         var j, k;
+
+         if (iq) {
+            for (j = 0; j < nfft; j++) {
+               var idx = (rp + j) & mask;
+               var w = afft.win[j];
+               afft.i_re[j] = afft.ring_re[idx] * w;
+               afft.i_im[j] = afft.ring_im[idx] * w;
+            }
+            afft.offt.fft(afft.offt, afft.i_re.buffer, afft.i_im.buffer, afft.o_re.buffer, afft.o_im.buffer);
+
+            var line_iq = new Uint8Array(1024);
+            var bpp_iq = nfft >> 9; // 4 @ 2048, 8 @ 4096 -> 512 px centered (256..767)
+            var half_iq = nfft >> 1;
+            afft.o_re[0] = 0; afft.o_im[0] = 0;
+            for (k = 0; k < 512; k++) {
+               var b0 = ((k * bpp_iq) + half_iq) & mask;
+               var max_p = 0;
+               for (var b = 0; b < bpp_iq; b++) {
+                  var bi = (b0 + b) & mask;
+                  var re = afft.o_re[bi], im = afft.o_im[bi];
+                  var p = re * re + im * im;
+                  if (p > max_p) max_p = p;
+               }
+               var dB = Math.round(255 + 10.0 * Math.log10(max_p * afft.scale + 1e-30));
+               line_iq[256 + k] = dB < 0 ? 0 : (dB > 255 ? 255 : dB);
+            }
+            if (waterfall_queue.length > 240)
+               waterfall_queue.splice(0, waterfall_queue.length - 120);
+            waterfall_queue.push({ data: line_iq, audioFFT: 1, seq: (seq || 0), spacing: afft.hop_ms });
+         } else {
+            for (j = 0; j < nfft; j++) {
+               afft.i_re[j] = afft.ring_re[(rp + j) & mask] * afft.win[j];
+            }
+            afft.offt.fft(afft.offt, afft.i_re.buffer, afft.o_re.buffer, afft.o_im.buffer);
+
+            var line_r = new Uint8Array(1024);
+            var bpp_r = (nfft >> 1) >> 9; // 2 @ 2048, 4 @ 4096 -> 512 px centered (256..767)
+            afft.o_re[0] = 0; afft.o_im[0] = 0;
+            for (var px = 0; px < 512; px++) {
+               var rb0 = px * bpp_r;
+               var rmax_p = 0;
+               for (var rb = 0; rb < bpp_r; rb++) {
+                  var rbi = rb0 + rb;
+                  var rre = afft.o_re[rbi], rim = afft.o_im[rbi];
+                  var rpwr = rre * rre + rim * rim;
+                  if (rpwr > rmax_p) rmax_p = rpwr;
+               }
+               var rdB = Math.round(255 + 10.0 * Math.log10(rmax_p * afft.scale + 1e-30));
+               var clamped = rdB < 0 ? 0 : (rdB > 255 ? 255 : rdB);
+               line_r[lsb ? (767 - px) : (256 + px)] = clamped;
+            }
+            if (waterfall_queue.length > 240)
+               waterfall_queue.splice(0, waterfall_queue.length - 120);
+            waterfall_queue.push({ data: line_r, audioFFT: 1, seq: (seq || 0), spacing: afft.hop_ms });
          }
-         afft.offt.fft(afft.offt, afft.i_re.buffer, afft.o_re.buffer, afft.o_im.buffer);
-         if (lsb)
-            k = 512, ki = -2;
-         else
-            k = 256, ki = +2;
-         for (j = 0; j < 256; j++, k += ki) {
-            var re = afft.o_re[j], im = afft.o_im[j];
-            var pwr = re*re + im*im;
-            afft.pwr_dB[k] = afft.pwr_dB[k+1] = Math.round(255 + (10.0 * Math.log10(pwr * afft.scale + 1e-30)));
-         }
-         waterfall_queue.push({ data:afft.pwr_dB, audioFFT:1, seq:0, spacing:0 });
       }
    }
 }
@@ -10535,7 +10536,7 @@ function panels_setup()
 	w3_el('id-news').style.backgroundColor = news_color;
 	w3_el("id-news-inner").innerHTML =
 		'<span style="font-size: 14pt; font-weight: bold;">' +
-			'Web-888 launched'
+			'СВО-888 launched'
 		'</span>' +
 		'';
 
@@ -10598,7 +10599,7 @@ function panels_setup()
 	      w3_text('w3-text-css-orange', 'Links'),
 	      w3_text('',
             (admin_email? '<a href="javascript:sendmail(\''+ admin_email +'\');">Owner/Admin</a> | ' : '') +
-            '<a href="http://www.rx-888.com" target="_blank">Web-888</a> '
+            'СВО-888 '
          )
 		) +
 		w3_div('id-status-adc') +
@@ -12446,6 +12447,11 @@ function owrx_msg_cb(param, ws)     // #msg-proc
 			break;
 		case "wf_fps_max":
 			wf_fps_max = parseInt(param[1]);
+			if (waterfall_setup_done && wf_fps_max > 0) {
+				waterfall_ms = 900 / wf_fps_max;
+				if (waterfall_timer) window.clearInterval(waterfall_timer);
+				waterfall_timer = window.setInterval(waterfall_dequeue, waterfall_ms);
+			}
 		   //console.log('# wf_fps_max='+ wf_fps_max);
 			break;
 		case "wf_fps":

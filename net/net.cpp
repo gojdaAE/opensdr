@@ -268,6 +268,21 @@ rtn:
 isLocal_t isLocal_if_ip(conn_t* conn, char* remote_ip_s, const char* log_prefix) {
     int i, rc;
 
+#ifdef _WIN32
+    // On native Windows builds, treat IPv4/IPv6 loopback (127.0.0.1 / ::1) as local admin host
+    if (remote_ip_s != NULL && (
+            strcmp(remote_ip_s, "127.0.0.1") == 0 ||
+            strcmp(remote_ip_s, "::ffff:127.0.0.1") == 0 ||
+            strcmp(remote_ip_s, "::1") == 0 ||
+            strcmp(remote_ip_s, "0:0:0:0:0:0:0:1") == 0)) {
+        if (log_prefix) clprintf(conn, "%s isLocal_if_ip: TRUE loopback %s\n", log_prefix, remote_ip_s);
+        return IS_LOCAL;
+    }
+    if (!net.ip4_valid && !net.ip4_6_valid && !net.ip6_valid && !net.ip6LL_valid) {
+        find_local_IPs(0);
+    }
+#endif
+
     struct addrinfo *res, *rp, hint;
 
     // So it seems getaddrinfo() doesn't work as we expect for IPv4 addresses.
@@ -295,6 +310,10 @@ isLocal_t isLocal_if_ip(conn_t* conn, char* remote_ip_s, const char* log_prefix)
     memset(&hint, 0, sizeof(hint));
     hint.ai_flags = AI_V4MAPPED | AI_ALL;
     hint.ai_family = AF_UNSPEC;
+#ifdef _WIN32
+    hint.ai_socktype = SOCK_STREAM;
+    hint.ai_protocol = IPPROTO_TCP;
+#endif
 
     rc = getaddrinfo(remote_ip_s, NULL, &hint, &res);
     if (rc != 0) {
@@ -325,8 +344,13 @@ isLocal_t isLocal_if_ip(conn_t* conn, char* remote_ip_s, const char* log_prefix)
         // if (log_prefix) printf("%s isLocal_if_ip: AI%d flg=0x%x fam=%d socktype=%d proto=%d addrlen=%d\n",
         //	log_prefix, n, rp->ai_flags, family, rp->ai_socktype, rp->ai_protocol, rp->ai_addrlen);
 
+#ifndef _WIN32
         if (proto != IPPROTO_TCP)
             continue;
+#else
+        if (proto != 0 && proto != IPPROTO_TCP)
+            continue;
+#endif
 
         struct sockaddr_in* sin;
         struct sockaddr_in6* sin6;

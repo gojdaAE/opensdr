@@ -23,9 +23,11 @@
 #include <stdarg.h>
 #include <time.h>
 
+#ifndef _WIN32
 #define UNW_LOCAL_ONLY
 #include <libunwind.h>
 #include <cxxabi.h>
+#endif
 
 bool log_foreground_mode = false;
 static bool log_ordinary_printfs = false;
@@ -50,6 +52,10 @@ void kiwi_exit(int err) {
 #pragma clang diagnostic ignored "-Winline-asm"
 #endif
 void kiwi_backtrace(const char* id, u4_t printf_type) {
+#ifdef _WIN32
+    (void)printf_type;
+    printf("%s: (backtrace disabled on Win32)\n", id);
+#else
     unw_cursor_t cursor;
     unw_context_t context;
     char symbol[256];
@@ -86,6 +92,7 @@ void kiwi_backtrace(const char* id, u4_t printf_type) {
                name,
                static_cast<uintptr_t>(off));
     }
+#endif
 }
 #ifdef __clang__
 #pragma clang diagnostic pop
@@ -264,27 +271,41 @@ static void ll_printf(u4_t type, conn_t* conn, const char* fmt, va_list ap) {
 
         // show state of all rx channels
         rx_chan_t* rx;
-        char ch_stat[MAX_RX_CHANS + 3 + SPACE_FOR_NULL];
-        for (rx = rx_channels, i = 0; rx < &rx_channels[rx_chans]; rx++, i++) {
-            ch_stat[i] = rx->busy ? ((i > 9) ? ('A' + i - 10) : ('0' + i)) : '.';
-        }
-        ch_stat[i] = ' ';
-        ch_stat[i + 1] = '\0';
-        ks = kstr_cat(ks, ch_stat);
-
-        // show rx channel number if message is associated with a particular rx channel
         int chan = -1;
         if (conn && (conn->type == STREAM_WATERFALL || conn->type == STREAM_SOUND || conn->type == STREAM_EXT))
             chan = conn->rx_channel;
-        if (conn == NULL || chan != -1) {
-            for (i = 0; i < rx_chans; i++) {
-                ch_stat[i] = (conn != NULL && i == chan) ? ((i > 9) ? ('A' + i - 10) : ('0' + i)) : ' ';
+
+        if (rx_chans > 16) {
+            int busy_cnt = 0;
+            for (rx = rx_channels; rx < &rx_channels[rx_chans]; rx++) {
+                if (rx->busy) busy_cnt++;
             }
-            ch_stat[i] = '\0';
+            if (chan != -1) {
+                ks = kstr_asprintf(ks, "[%3d/%3d] rx%03d", busy_cnt, rx_chans, chan);
+            } else if (conn != NULL) {
+                ks = kstr_asprintf(ks, "[%3d/%3d] [%03d]", busy_cnt, rx_chans, conn->self_idx);
+            } else {
+                ks = kstr_asprintf(ks, "[%3d/%3d]      ", busy_cnt, rx_chans);
+            }
+        } else {
+            char ch_stat[MAX_RX_CHANS + 3 + SPACE_FOR_NULL];
+            for (rx = rx_channels, i = 0; rx < &rx_channels[rx_chans]; rx++, i++) {
+                ch_stat[i] = rx->busy ? ((i > 9) ? ('A' + i - 10) : ('0' + i)) : '.';
+            }
+            ch_stat[i] = ' ';
+            ch_stat[i + 1] = '\0';
             ks = kstr_cat(ks, ch_stat);
-        }
-        else {
-            ks = kstr_asprintf(ks, "%*s", rx_chans, stprintf("[%02d]", conn->self_idx));
+
+            if (conn == NULL || chan != -1) {
+                for (i = 0; i < rx_chans; i++) {
+                    ch_stat[i] = (conn != NULL && i == chan) ? ((i > 9) ? ('A' + i - 10) : ('0' + i)) : ' ';
+                }
+                ch_stat[i] = '\0';
+                ks = kstr_cat(ks, ch_stat);
+            }
+            else {
+                ks = kstr_asprintf(ks, "%*s", rx_chans, stprintf("[%02d]", conn->self_idx));
+            }
         }
 
         char* sp = kstr_sp(ks);

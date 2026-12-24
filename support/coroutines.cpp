@@ -64,7 +64,11 @@ struct Task {
     pthread_cond_t cond;
 };
 
+#ifdef _WIN32
+#define MAX_TASKS 512
+#else
 #define MAX_TASKS 64
+#endif
 struct Task Tasks[MAX_TASKS];
 
 static __thread struct Task* current;
@@ -247,6 +251,9 @@ int _CreateTask(funcP_t entry, const char* name, void* param, int priority, u4_t
     pthread_attr_t attr;
     pthread_attr_init(&attr);
 
+#ifdef _WIN32
+    pthread_attr_setstacksize(&attr, 512 * 1024);
+#else
     if (priority >= TASK_MED_PRIORITY) {
         // set priority
         pthread_attr_setschedpolicy(&attr, SCHED_RR);
@@ -255,10 +262,14 @@ int _CreateTask(funcP_t entry, const char* name, void* param, int priority, u4_t
     else {
         pthread_attr_setschedpolicy(&attr, SCHED_BATCH);
     }
+#endif
 
     pthread_create(&current_task->pthread, &attr, ThreadEntry, current_task);
+    pthread_attr_destroy(&attr);
 
+#ifndef _WIN32
     pthread_setname_np(current_task->pthread, name);
+#endif
 
     return current_task->id;
 }

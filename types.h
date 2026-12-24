@@ -3,7 +3,11 @@
 
 #include "bits.h"
 
+#include <stdint.h>
 #include <stdlib.h>
+#ifdef _WIN32
+#include "win32_posix.h"
+#endif
 
 typedef unsigned long long u64_t;
 typedef unsigned int u4_t;
@@ -26,8 +30,8 @@ typedef void (*funcPI2_t)(int, int);
 typedef void (*funcP_t)(void*);
 typedef int (*funcPR_t)(void*);
 
-#define TO_VOID_PARAM(p)   ((void*)(long)(p))
-#define FROM_VOID_PARAM(p) ((long)(p))
+#define TO_VOID_PARAM(p)   ((void*)(intptr_t)(p))
+#define FROM_VOID_PARAM(p) ((intptr_t)(p))
 
 #define U1(v) ((u1_t)(v))
 #define S1(v) ((s1_t)(v))

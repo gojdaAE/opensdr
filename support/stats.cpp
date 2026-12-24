@@ -149,7 +149,17 @@ static void webserver_collect_print_stats(int print) {
     float secs = (float)(now - last_now) / 1000;
     last_now = now;
 
+#ifdef _WIN32
+    char* reply = NULL;
+    {
+        char proc_buf[256];
+        if (win32_get_proc_stat(proc_buf, sizeof(proc_buf)) > 0) {
+            reply = kstr_cat(NULL, proc_buf);
+        }
+    }
+#else
     char* reply = read_file_string_reply("/proc/stat");
+#endif
 
     if (reply != NULL) {
         int ncpu;

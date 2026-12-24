@@ -35,7 +35,7 @@
 # include <windows.h>
 #endif
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(__MINGW32__)
 # include "windows/platform_util.h"
 #endif
 #ifdef __ANDROID_API__

@@ -106,6 +106,10 @@ void c2s_admin_shutdown(void* param) {
 
 // tunnel task
 static void tunnel(void* param) {
+#ifdef _WIN32
+    (void)param;
+    return;
+#else
     conn_t* c = (conn_t*)param;
 
     char* tname;
@@ -134,6 +138,7 @@ static void tunnel(void* param) {
         scall("execl", execl("/bin/nc", "/bin/nc", "localhost", "1138", (char*)NULL));
         child_exit(EXIT_FAILURE);
     }
+#endif
 
 #if 0
 	    // technically a race here between finding and using the free port
@@ -158,6 +163,11 @@ static void tunnel(void* param) {
 static void console_task(void* param) {
     conn_t* c = (conn_t*)param;
 
+#ifdef _WIN32
+    send_msg_encoded(c, "ADM", "console_c2w", "CONSOLE: PTY shell is not available on Windows native build\n");
+    send_msg(c, SM_NO_DEBUG, "ADM console_done");
+    return;
+#else
     char* tname;
     asprintf(&tname, "console[%02d]", c->self_idx);
     TaskNameSFree(tname);
@@ -287,6 +297,7 @@ static void console_task(void* param) {
     }
 
 #undef NBUF
+#endif
 }
 
 bool DUC_enable_start, rev_enable_start;
@@ -1243,6 +1254,31 @@ void c2s_admin(void* param) {
                 send_msg(conn, SM_NO_DEBUG, "ADM ant_switch_nch=%d", kiwi.ant_switch_nch);
                 continue;
             }
+
+#ifdef NATIVE_HARNESS
+            if (strcmp(cmd, "ADM soft_sdr_get") == 0) {
+                char jbuf[4096];
+                fpga_soft_sdr_get_json(jbuf, sizeof(jbuf));
+                send_msg_encoded(conn, "ADM", "soft_sdr_cfg", "%s", jbuf);
+                continue;
+            }
+
+            if (strncmp(cmd, "ADM soft_sdr_save=", 18) == 0) {
+                char* decoded = strdup(cmd + 18);
+                if (decoded) {
+                    kiwi_str_decode_inplace(decoded);
+                    char errbuf[256] = {};
+                    bool ok = fpga_soft_sdr_save_kv(decoded, errbuf, sizeof(errbuf));
+                    free(decoded);
+                    if (ok) {
+                        send_msg_encoded(conn, "ADM", "soft_sdr_saved", "{\"ok\":1}");
+                    } else {
+                        send_msg_encoded(conn, "ADM", "soft_sdr_saved", "{\"ok\":0,\"err\":\"%s\"}", errbuf);
+                    }
+                }
+                continue;
+            }
+#endif
 
 
             ////////////////////////////////

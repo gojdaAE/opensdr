@@ -53,7 +53,9 @@
 #define _MBCS                   // Use multibyte encoding on Windows
 #define _INTEGRAL_MAX_BITS 64   // Enable _stati64() on Windows
 #define _CRT_SECURE_NO_WARNINGS // Disable deprecation warning in VS2005+
-#undef WIN32_LEAN_AND_MEAN      // Let windows.h always include winsock2.h
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #ifdef __Linux__
 #ifndef _XOPEN_SOURCE
 #define _XOPEN_SOURCE 600       // For flockfile() on Linux
@@ -116,10 +118,25 @@
 #include <BaseTsd.h>
 typedef SSIZE_T ssize_t;
 #endif
+#pragma push_macro("B")
+#pragma push_macro("K")
+#pragma push_macro("M")
+#pragma push_macro("I")
+#pragma push_macro("Q")
+#undef B
+#undef K
+#undef M
+#undef I
+#undef Q
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <process.h>
+#pragma pop_macro("Q")
+#pragma pop_macro("I")
+#pragma pop_macro("M")
+#pragma pop_macro("K")
+#pragma pop_macro("B")
 #ifndef EINPROGRESS
 #define EINPROGRESS WSAEINPROGRESS
 #endif
@@ -134,18 +151,28 @@ typedef SSIZE_T ssize_t;
 #ifndef va_copy
 #define va_copy(x,y) x = y
 #endif // MINGW #defines va_copy
+#ifdef _MSC_VER
 #define snprintf _snprintf
 #define vsnprintf _vsnprintf
-#define sleep(x) Sleep((x) * 1000)
-#define to64(x) _atoi64(x)
 typedef int socklen_t;
 typedef unsigned char uint8_t;
 typedef unsigned int uint32_t;
 typedef unsigned short uint16_t;
 typedef unsigned __int64 uint64_t;
 typedef __int64   int64_t;
+#else
+#include <stdint.h>
+#endif
+#ifndef sleep
+#define sleep(x) Sleep((x) * 1000)
+#endif
+#define to64(x) _atoi64(x)
 typedef SOCKET sock_t;
+#ifdef _MSC_VER
 typedef struct _stati64 ns_stat_t;
+#else
+typedef struct stat ns_stat_t;
+#endif
 #ifndef S_ISDIR
 #define S_ISDIR(x) ((x) & _S_IFDIR)
 #endif
@@ -772,7 +799,7 @@ static sock_t ns_open_listening_socket(union socket_address *sa, int proto) {
       // scenarios. Therefore, SO_REUSEADDR was disabled on Windows.
       !setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, (void *) &on, sizeof(on)) &&
 #endif
-      (sa->sa.sa_family == AF_INET6 ? !setsockopt(sock, IPPROTO_IPV6, IPV6_V6ONLY, (void *) &off, sizeof(off)) : 1) &&
+      (sa->sa.sa_family == AF_INET6 ? !setsockopt(sock, IPPROTO_IPV6, IPV6_V6ONLY, (const char *) &off, sizeof(off)) : 1) &&
       !bind(sock, &sa->sa, sa_len) &&
       (proto == SOCK_DGRAM || listen(sock, SOMAXCONN) == 0)) {
       
@@ -1395,10 +1422,15 @@ void ns_mgr_free(struct ns_mgr *s) {
 #define STR(x) STRX(x)
 #define __func__ __FILE__ ":" STR(__LINE__)
 #endif
+#ifdef _MSC_VER
 #define INT64_FMT   "I64d"
+typedef struct _stati64 file_stat_t;
+#else
+#define INT64_FMT   "lld"
+typedef struct stat file_stat_t;
+#endif
 #define flockfile(x)      ((void) (x))
 #define funlockfile(x)    ((void) (x))
-typedef struct _stati64 file_stat_t;
 typedef HANDLE process_id_t;
 
 #else                    ////////////// UNIX specific defines and includes
@@ -1743,10 +1775,14 @@ static void to_wchar(const char *path, wchar_t *wbuf, size_t wbuf_len) {
 }
 
 static int mg_stat(const char *path, file_stat_t *st) {
+#ifdef _MSC_VER
   wchar_t wpath[MAX_PATH_SIZE];
   to_wchar(path, wpath, ARRAY_SIZE(wpath));
   DBG(("[%ls] -> %d", wpath, _wstati64(wpath, st)));
   return _wstati64(wpath, st);
+#else
+  return (stat)(path, st);
+#endif
 }
 
 static FILE *mg_fopen(const char *path, const char *mode) {
@@ -2113,7 +2149,11 @@ static void spawn_stdio_thread(sock_t sock, HANDLE hPipe,
   if (tp != NULL) {
     tp->s = sock;
     tp->hPipe = hPipe;
+#ifdef MONGOOSE_NO_THREADS
+    _beginthread((void (*)(void *)) func, 0, tp);
+#else
     mg_start_thread(func, tp);
+#endif
   }
 }
 

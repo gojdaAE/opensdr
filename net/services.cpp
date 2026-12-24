@@ -182,6 +182,10 @@ static void get_TZ(void* param) {
 // done this way because passwords containing single and double quotes are impossible
 // to get to chpasswd via a shell invocation
 static void set_pwd_task(void* param) {
+#ifdef _WIN32
+    (void)param;
+    return;
+#else
     char* cmd_p = (char*)param;
 
 #define PIPE_R 0
@@ -203,6 +207,7 @@ static void set_pwd_task(void* param) {
     scall("P close PIPE_R", close(si[PIPE_R]));
     scall("P write PIPE_W", write(si[PIPE_W], cmd_p, strlen(cmd_p)));
     scall("P close PIPE_W", close(si[PIPE_W]));
+#endif
 }
 
 static void misc_NET(void* param) {
@@ -912,6 +917,9 @@ kstr_t* curl_get(const char* url, long timeout_s, int *status)
         *status = -1;
         return ret;
     }
+#ifdef _WIN32
+    curl_easy_setopt(curl, CURLOPT_SSL_OPTIONS, CURLSSLOPT_NATIVE_CA);
+#endif
 
     // Set the URL for the operation
     curl_easy_setopt(curl, CURLOPT_URL, url);
@@ -965,6 +973,9 @@ int curl_get_file(const char* url, const char* output_filename, long timeout_s)
         fclose(fp);
         return -1;
     }
+#ifdef _WIN32
+    curl_easy_setopt(curl, CURLOPT_SSL_OPTIONS, CURLSSLOPT_NATIVE_CA);
+#endif
 
     // Set the URL for the operation
     curl_easy_setopt(curl, CURLOPT_URL, url);
@@ -1023,6 +1034,9 @@ int curl_get_file_resume(const char* url, const char* output_filename, long time
         fclose(fp);
         return -1;
     }
+#ifdef _WIN32
+    curl_easy_setopt(curl, CURLOPT_SSL_OPTIONS, CURLSSLOPT_NATIVE_CA);
+#endif
 
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);

@@ -21,6 +21,23 @@
  * Copyright © 2012 Georgi Todorov  <terahz@geodar.com>
  */
 
+#ifdef _WIN32
+#include <errno.h>
+#include <string.h>
+#include <stdexcept>
+#include "i2c.h"
+
+I2C::I2C(uint8_t bus_number, uint8_t device_address) {
+    _bus_addr = bus_number;
+    _dev_addr = device_address;
+    _fd = -1;
+}
+I2C::~I2C() {}
+int32_t I2C::set_device_address(uint8_t device_address) { _dev_addr = device_address; return 0; }
+int32_t I2C::read_byte(uint8_t register_address) { (void)register_address; return -ENOSYS; }
+int32_t I2C::write_byte(uint8_t register_address, uint8_t data) { (void)register_address; (void)data; return -ENOSYS; }
+int32_t I2C::write_bulk(uint8_t register_address, uint8_t* data, uint8_t count) { (void)register_address; (void)data; (void)count; return -ENOSYS; }
+#else
 #include <sys/ioctl.h>
 #include <errno.h>
 #include <stdio.h> /* Standard I/O functions */
@@ -138,3 +155,4 @@ int32_t I2C::write_bulk(uint8_t register_address, uint8_t* data, uint8_t count) 
 
     return (result);
 }
+#endif

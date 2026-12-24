@@ -29,6 +29,126 @@ Boston, MA  02110-1301, USA.
 #include <signal.h>
 #include <sys/mman.h>
 
+#ifdef _WIN32
+
+#include <mutex>
+#include <condition_variable>
+#include <thread>
+
+shmem_t* shmem;
+
+struct Win32IpcSlot {
+    std::mutex mtx;
+    std::condition_variable cv;
+    bool signalled = false;
+};
+static Win32IpcSlot g_win32_ipc[SIG_MAX_USED];
+
+void shmem_init() {
+    u4_t size = sizeof(shmem_t);
+    u4_t rsize = round_up(size, sysconf(_SC_PAGE_SIZE));
+    shmem = (shmem_t*)calloc(1, rsize);
+    assert(shmem != NULL);
+
+    real_printf("SHMEM=%.3f MB: ipc=%.3f rx=%.3f drm=%.3f\n",
+                (float)rsize / M,
+                (float)sizeof(shmem->ipc) / M,
+#ifdef RX_SHMEM_DISABLE
+                0.,
+#else
+                (float)sizeof(shmem->rx_shmem) / M,
+#endif
+#ifdef DRM_SHMEM_DISABLE
+                0.
+#else
+                (float)sizeof(shmem->drm_shmem) / M
+#endif
+    );
+}
+
+void sig_arm(int signal, funcPI_t handler, int flags) {
+    (void)signal; (void)handler; (void)flags;
+}
+
+static void win32_ipc_worker(int slot_idx) {
+    shmem_ipc_t* ipc = &shmem->ipc[slot_idx];
+    Win32IpcSlot& slot = g_win32_ipc[slot_idx];
+    while (true) {
+        {
+            std::unique_lock<std::mutex> lk(slot.mtx);
+            slot.cv.wait(lk, [&]() { return slot.signalled; });
+            slot.signalled = false;
+        }
+        for (int i = 0; i <= ipc->which_hiwat; i++) {
+            if (ipc->request[i] > ipc->done[i]) {
+                ipc->request_func[0]++;
+                ipc->func(i);
+                ipc->request_func[1]++;
+                ipc->done[i] = 1;
+                if (ipc->no_wait[i]) {
+                    ipc->request[i] = 0;
+                }
+            }
+        }
+    }
+}
+
+void shmem_ipc_invoke(int signal, int which, int wait) {
+    int slot_idx = SIG2IPC(signal);
+    shmem_ipc_t* ipc = &shmem->ipc[slot_idx];
+    int tid = TaskID();
+    assert(which < N_SHMEM_WHICH);
+    if (which > ipc->which_hiwat) ipc->which_hiwat = which;
+
+    int request = ipc->request[which];
+    if (request != 0) {
+        real_printf("R %s S%d %s %p[%d]=%d\n", Task_s(tid), signal, ipc->pname, &ipc->request[which], which, request);
+        lock_dump();
+        panic("reentrant");
+    }
+
+    ipc->request_tx++;
+    ipc->request[which] = 1;
+    ipc->no_wait[which] = (wait == NO_WAIT);
+
+    {
+        Win32IpcSlot& slot = g_win32_ipc[slot_idx];
+        std::lock_guard<std::mutex> lk(slot.mtx);
+        slot.signalled = true;
+        slot.cv.notify_one();
+    }
+    if (wait == NO_WAIT) return;
+
+    while (ipc->done[which] == 0) {
+        TaskSleepMsec(1);
+    }
+    ipc->request[which] = ipc->done[which] = 0;
+}
+
+int shmem_ipc_poll(int signal, int poll_msec, int which) {
+    shmem_ipc_t* ipc = &shmem->ipc[SIG2IPC(signal)];
+    assert(which < N_SHMEM_WHICH);
+    TaskSleepReasonMsec("shmem_ipc_poll", poll_msec);
+    int done = ipc->done[which];
+    if (done) ipc->done[which] = ipc->request[which] = 0;
+    return done;
+}
+
+void shmem_ipc_setup(const char* pname, int signal, funcPI_t func) {
+    int slot_idx = SIG2IPC(signal);
+    shmem_ipc_t* ipc = &shmem->ipc[slot_idx];
+    memset(ipc, 0, sizeof(shmem_ipc_t));
+    kiwi_strncpy(ipc->pname, pname, N_SHMEM_PNAME);
+    ipc->tid = TaskID();
+    ipc->func = func;
+    ipc->child_sig = signal;
+    ipc->parent_pid = getpid();
+    ipc->child_pid = getpid();
+    std::thread(win32_ipc_worker, slot_idx).detach();
+}
+
+#else
+
 shmem_t* shmem;
 
 void shmem_init() {
@@ -213,3 +333,4 @@ void shmem_ipc_setup(const char* pname, int signal, funcPI_t func) {
     ipc->child_pid = child_task(ipc->pname, shmem_child_task, NO_WAIT, TO_VOID_PARAM(ipc));
     // real_printf("PARENT shmem_ipc_setup child_pid=%d\n", ipc->child_pid);
 }
+#endif

@@ -27,6 +27,12 @@ static const char* mqtt_user;
 static const char* mqtt_password;
 static char mqtt_client_id[64];
 
+#ifdef _WIN32
+#define MQTT_CLOSESOCK(s) closesocket((SOCKET)(s))
+#else
+#define MQTT_CLOSESOCK(s) close(s)
+#endif
+
 static int mqtt_socket = -1;
 static lock_t mqtt_lock;
 static struct mqtt_client mqtt_client;
@@ -63,7 +69,7 @@ static int open_nb_socket(const char* addr, const int port) {
         /* connect to server */
         rv = connect(sockfd, p->ai_addr, p->ai_addrlen);
         if (rv == -1) {
-            close(sockfd);
+            MQTT_CLOSESOCK(sockfd);
             sockfd = -1;
             continue;
         }
@@ -74,7 +80,11 @@ static int open_nb_socket(const char* addr, const int port) {
     freeaddrinfo(servinfo);
 
     /* make non-blocking */
+#ifdef _WIN32
+    if (sockfd != -1) win32_set_socket_nonblock(sockfd, 1);
+#else
     if (sockfd != -1) fcntl(sockfd, F_SETFL, fcntl(sockfd, F_GETFL) | O_NONBLOCK);
+#endif
 
     /* return the new socket fd */
     return sockfd;
@@ -131,7 +141,7 @@ void mqtt_init(void) {
     /* check that we don't have any errors */
     if (mqtt_client.error != MQTT_OK) {
         printf("[MQTT] error: %s\n", mqtt_error_str(mqtt_client.error));
-        close(mqtt_socket);
+        MQTT_CLOSESOCK(mqtt_socket);
         mqtt_socket = -1;
         return;
     }
@@ -140,7 +150,7 @@ void mqtt_init(void) {
     pthread_t thread;
     if (pthread_create(&thread, NULL, client_refresher, &mqtt_client) != 0) {
         printf("[MQTT] Failed to create MQTT refresher thread\n");
-        close(mqtt_socket);
+        MQTT_CLOSESOCK(mqtt_socket);
         mqtt_socket = -1;
     }
     pthread_detach(thread);
@@ -184,7 +194,7 @@ void mqtt_publish(const char* topic, const char* payload, ...) {
     /* check for errors */
     if (mqtt_client.error != MQTT_OK) {
         printf("[MQTT] publish failed: %s\n", mqtt_error_str(mqtt_client.error));
-        close(mqtt_socket);
+        MQTT_CLOSESOCK(mqtt_socket);
         mqtt_socket = -1;
     }
 

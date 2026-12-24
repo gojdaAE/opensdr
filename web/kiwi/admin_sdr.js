@@ -191,7 +191,10 @@ function config_html()
          )
 		) +
 		w3_third('w3-margin-bottom w3-text-teal', 'w3-container',
-			w3_slider_get_param('', 'Waterfall calibration', 'waterfall_cal', -50, 50, 1, 'config_calibration_cb'),
+			w3_div('',
+				w3_slider_get_param('', 'Waterfall calibration', 'waterfall_cal', -50, 50, 1, 'config_calibration_cb'),
+				w3_slider_get_param('w3-margin-T-16', 'Waterfall speed max (Exclusive)', 'wf_speed_max', 5, 60, 1, 'config_wf_speed_max_cb')
+			),
 			w3_div('w3-center w3-tspace-8',
 				w3_select('w3-width-auto', 'ITU region', '', 'init.ITU_region', init_ITU_region, ITU_region_i, 'admin_select_cb'),
 				w3_div('w3-text-black',
@@ -628,6 +631,13 @@ function config_calibration_cb(path, val, complete, first)
    val = +val;
    admin_int_cb(path, val, first);
    w3_set_label((path == 'S_meter_cal'? 'S-meter' : 'Waterfall') +' calibration: '+ val +' dB', path);
+}
+
+function config_wf_speed_max_cb(path, val, complete, first)
+{
+   val = w3_clamp(+val, 5, 60);
+   admin_int_cb(path, val, first);
+   w3_set_label('Waterfall speed max (Exclusive): '+ val +' FPS', path);
 }
 
 function config_ident_len_cb(path, val, complete, first)

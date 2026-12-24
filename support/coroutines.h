@@ -61,21 +61,21 @@ void TaskInitCfg();
 void TaskCollect();
 
 #define CTF_CHANNEL        (MAX_RX_CHANS - 1)
-#define CTF_RX_CHANNEL     0x0010
-#define CTF_BUSY_HELPER    0x0020
-#define CTF_FORK_CHILD     0x0080
-#define CTF_PRIO_INVERSION 0x0100
-#define CTF_NO_CHARGE      0x0200
-#define CTF_TNAME_FREE     0x0400
-#define CTF_NO_PRIO_INV    0x0800
+#define CTF_RX_CHANNEL     0x0100
+#define CTF_BUSY_HELPER    0x0200
+#define CTF_FORK_CHILD     0x0800
+#define CTF_PRIO_INVERSION 0x1000
+#define CTF_NO_CHARGE      0x2000
+#define CTF_TNAME_FREE     0x4000
+#define CTF_NO_PRIO_INV    0x8000
 
-#define CTF_STACK_SIZE  0x3000
-#define CTF_STACK_REG   0x0000
-#define CTF_STACK_MED   0x1000
-#define CTF_STACK_LARGE 0x2000
+#define CTF_STACK_SIZE     0x30000
+#define CTF_STACK_REG      0x00000
+#define CTF_STACK_MED      0x10000
+#define CTF_STACK_LARGE    0x20000
 
-#define CTF_SOFT_FAIL 0x4000
-#define CTF_NO_LOG    0x8000
+#define CTF_SOFT_FAIL      0x40000
+#define CTF_NO_LOG         0x80000
 
 C_LINKAGE(int _CreateTask(funcP_t entry, const char* name, void* param, int priority, u4_t flags, int f_arg));
 #define CreateTask(f, param, priority)                 _CreateTask(f, #f, param, priority, 0, 0)

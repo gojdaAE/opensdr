@@ -971,7 +971,7 @@ function audio_recv(data, ws, firstChars)
 
    // audio FFT hook
    if (wf.audioFFT_active) {
-      wf_audio_FFT(audio_data, samps);
+      wf_audio_FFT(audio_data, samps, seq);
    }
 	
 	audio_record(audio_compression);

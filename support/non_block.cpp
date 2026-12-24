@@ -47,6 +47,159 @@ Boston, MA  02110-1301, USA.
 #include <sys/wait.h>
 #include <sys/prctl.h>
 
+#ifdef _WIN32
+#include <atomic>
+#include <thread>
+
+void register_zombie(pid_t child_pid) { (void)child_pid; }
+void cull_zombies() {}
+void child_exit(int rv) { (void)rv; }
+
+int child_status_exit(int status, bool error_exit) {
+    (void)error_exit;
+    return WEXITSTATUS(status);
+}
+
+int child_task(const char* pname, funcP_t func, int poll_msec, void* param) {
+    (void)pname;
+    if (poll_msec == NO_WAIT) {
+        std::thread([func, param]() { func(param); }).detach();
+        return 1;
+    }
+    std::atomic<bool> done(false);
+    std::thread t([func, param, &done]() {
+        func(param);
+        done.store(true);
+    });
+    while (!done.load()) {
+        TaskSleepMsec(poll_msec > 0 ? poll_msec : 10);
+    }
+    t.join();
+    return 0;
+}
+
+int non_blocking_cmd_func_forall(const char* pname, const char* cmd, funcPR_t func, int param, int poll_msec) {
+    (void)pname; (void)poll_msec;
+    nbcmd_args_t* args = (nbcmd_args_t*)kiwi_imalloc("non_blocking_cmd_func_forall", sizeof(nbcmd_args_t));
+    args->cmd = cmd;
+    args->func = func;
+    args->func_param = param;
+    args->kstr = NULL;
+    int st = 0;
+    args->kstr = non_blocking_cmd(cmd, &st);
+    int rv = 0;
+    if (func) rv = func((void*)args);
+    kstr_free(args->kstr);
+    kiwi_ifree(args, "non_blocking_cmd_func_forall");
+    return rv << 8;
+}
+
+int non_blocking_cmd_func_foreach(const char* pname, const char* cmd, funcPR_t func, int param, int poll_msec) {
+    return non_blocking_cmd_func_forall(pname, cmd, func, param, poll_msec);
+}
+
+int non_blocking_cmd_system_child(const char* pname, const char* cmd, int poll_msec) {
+    (void)pname; (void)poll_msec;
+    if (!cmd) return 0;
+    int rv = system(cmd);
+    return (rv & 0xff) << 8;
+}
+
+int blocking_system(const char* fmt, ...) {
+    char* sb = NULL;
+    va_list ap;
+    va_start(ap, fmt);
+    vasprintf(&sb, fmt, ap);
+    va_end(ap);
+    int rv = system(sb);
+    free(sb);
+    return rv;
+}
+
+kstr_t* non_blocking_cmd(const char* cmd, int* status) {
+    NextTask("non_blocking_cmd");
+    if (!cmd) {
+        if (status) *status = -1;
+        return NULL;
+    }
+    FILE* pf = _popen(cmd, "r");
+    if (pf == NULL) {
+        if (status) *status = -1;
+        return NULL;
+    }
+    char buf[257];
+    char* reply = NULL;
+    size_t n;
+    while ((n = fread(buf, 1, 256, pf)) > 0) {
+        buf[n] = '\0';
+        reply = kstr_cat(reply, buf);
+    }
+    int stat = _pclose(pf);
+    if (status != NULL) *status = (stat & 0xff) << 8;
+    return reply;
+}
+
+kstr_t* non_blocking_cmd_fmt(int* status, const char* fmt, ...) {
+    char* cmd = NULL;
+    va_list ap;
+    va_start(ap, fmt);
+    vasprintf(&cmd, fmt, ap);
+    va_end(ap);
+    kstr_t* rv = non_blocking_cmd(cmd, status);
+    free(cmd);
+    return rv;
+}
+
+int non_blocking_cmd_popen(non_blocking_cmd_t* p) {
+    NextTask("non_blocking_cmd_popen");
+    p->pf = _popen(p->cmd, "r");
+    if (p->pf == NULL) return 0;
+    p->pfd = _fileno(p->pf);
+    p->open = true;
+    return 1;
+}
+
+int non_blocking_cmd_read(non_blocking_cmd_t* p, char* reply, int reply_size) {
+    assert(p->open);
+    size_t n = fread(reply, 1, reply_size - SPACE_FOR_NULL, p->pf);
+    if (n > 0) {
+        reply[n] = 0;
+        return (int)n;
+    }
+    return -1;
+}
+
+int non_blocking_cmd_write(non_blocking_cmd_t* p, char* sbuf) {
+    assert(p->open);
+    size_t slen = strlen(sbuf);
+    return (int)fwrite(sbuf, 1, slen, p->pf);
+}
+
+int non_blocking_cmd_pclose(non_blocking_cmd_t* p) {
+    assert(p->open);
+    p->open = false;
+    return _pclose(p->pf);
+}
+
+kstr_t* read_file_string_reply(const char* filename) {
+    int n, fd;
+    fd = open(filename, O_RDONLY);
+    if (fd < 0) return NULL;
+    char* reply = NULL;
+    char buf[257];
+    do {
+        n = read(fd, buf, 256);
+        if (n > 0) {
+            buf[n] = '\0';
+            reply = kstr_cat(reply, buf);
+        }
+    } while (n > 0);
+    close(fd);
+    return reply;
+}
+
+#else
+
 typedef struct {
 #define ZEXP 4 // >= 2
     int size;
@@ -467,3 +620,4 @@ kstr_t* read_file_string_reply(const char* filename) {
     return reply;
 #undef NBUF
 }
+#endif

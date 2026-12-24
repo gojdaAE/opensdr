@@ -158,7 +158,11 @@ static void set_error(const char* fmt, ...)
 
 static bool mkdir_one(const char* path, mode_t mode)
 {
+#ifdef _WIN32
+    if (win32_mkdir_compat(path, mode) == 0 || errno == EEXIST) return true;
+#else
     if (mkdir(path, mode) == 0 || errno == EEXIST) return true;
+#endif
     set_error("mkdir %s failed: %s", path, strerror(errno));
     return false;
 }

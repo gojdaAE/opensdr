@@ -34,7 +34,16 @@ Ringbuffer<T>::Ringbuffer(size_t size) {
 
 template <typename T>
 T* Ringbuffer<T>::allocate_mirrored(size_t size) {
-
+#ifdef _WIN32
+    size_t bytes = 0;
+    void* addr = win32_ringbuf_alloc(sizeof(T) * size, &bytes);
+    if (addr == nullptr || (bytes % sizeof(T)) != 0) {
+        if (addr != nullptr) win32_ringbuf_free(addr, bytes);
+        throw BufferError("unable to allocate mirrored ringbuffer memory");
+    }
+    this->size = bytes / sizeof(T);
+    return static_cast<T*>(addr);
+#else
 #ifdef PAGESIZE
 	static constexpr unsigned int PAGE_SIZE = PAGESIZE;
 #else
@@ -76,6 +85,7 @@ T* Ringbuffer<T>::allocate_mirrored(size_t size) {
     }
 
     return nullptr;
+#endif
 }
 
 template <typename T>
@@ -86,8 +96,12 @@ Ringbuffer<T>::~Ringbuffer() {
     if (data != nullptr) {
         auto addr = (unsigned char*) data;
         size_t bytes = this->size * sizeof(T);
+#ifdef _WIN32
+        win32_ringbuf_free(addr, bytes);
+#else
         ::munmap(addr, bytes);
         ::munmap(addr + bytes, bytes);
+#endif
         data = nullptr;
     }
     unblock();

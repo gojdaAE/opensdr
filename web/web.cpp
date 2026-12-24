@@ -92,7 +92,9 @@ int web_caching_debug;
 
 static const char* edata(const char* uri, bool cache_check, size_t* size, time_t* mtime, bool* is_file) {
     const char* data = NULL;
-    bool absPath = (uri[0] == '/') || (strncmp(uri, "htdoc/", 6) == 0);
+    bool absPath = (uri[0] == '/') || (strncmp(uri, "htdoc/", 6) == 0)
+                   || (strncmp(uri, DIR_CFG "/", sizeof(DIR_CFG)) == 0)
+                   || (strncmp(uri, DIR_DATA "/", sizeof(DIR_DATA)) == 0);
     const char *type, *subtype, *reason;
     char ctimebuf[CTIME_R_BUFSIZE];
 

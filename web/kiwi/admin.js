@@ -327,7 +327,7 @@ function control_html()
             w3_div('ui-admin-control-action-copy',
                w3_div('ui-admin-control-action-title', 'Receiver device') +
                w3_div('ui-admin-control-action-desc',
-                  'Reboot the complete Web-888 device and all receiver services.')
+                  'Reboot the complete СВО-888 device and all receiver services.')
             ) +
             w3_button('ui-admin-control-action-button w3-blue', 'Reboot device',
                'control_reboot_cb')
@@ -701,7 +701,7 @@ function control_confirm_cb()
 	} else
 	if (pending_power_off) {
 		ext_send('SET power_off');
-		wait_then_reload_page(0, 'Powering off Web-888');
+		wait_then_reload_page(0, 'Powering off СВО-888');
 	} else {
 	   w3_call(control_confirm_cb_func);
 	}
@@ -752,7 +752,7 @@ function connect_html()
 		
       '<hr>' +
       w3_divs('w3-container/w3-tspace-8',
-         w3_label('w3-bold', 'What domain name or IP address will people use to connect to your Web-888?<br>' +
+         w3_label('w3-bold', 'What domain name or IP address will people use to connect to your СВО-888?<br>' +
             'If you are listing on rx.rx-888.com this information will be part of your entry.<br>' +
             'Click one of the five options below and enter any additional information:<br><br>'),
          
@@ -1385,7 +1385,7 @@ function update_primary_cb()
       update_primary_set('restarting');
       update_progress(false);
       ext_send('SET reboot');
-      wait_then_reload_page(45, 'Rebooting Web-888');
+      wait_then_reload_page(45, 'Rebooting СВО-888');
    }
 }
 
@@ -3278,7 +3278,7 @@ function security_html()
 			'you want to allow user connections without needing a password. <br>' +
 			'If below "Admin auto-login from local net even if password set" is set to "No", ' +
 			'<i>and you forget the admin password</i>, then you\'ll have no way to bring up the admin page. <br>' +
-			'In that case the only way to recover is to ssh/PuTTY into Debian on the Web-888 and remove the password encryption files manually.' +
+			'In that case the only way to recover is to ssh/PuTTY into Debian on the СВО-888 and remove the password encryption files manually.' +
 			'</h5></header>'
 		) +
 	*/
@@ -3770,37 +3770,313 @@ function kiwi_ws_open(conn_type, cb, cbp)
 	return open_websocket(conn_type, cb, cbp, admin_msg, admin_recv, null, admin_close);
 }
 
+////////////////////////////////
+// soft sdr / hardware (svo888.conf)
+////////////////////////////////
+
+var soft_sdr_state = {
+   pending_restart: false,
+   loaded: false
+};
+
+function soft_sdr_field(id, label, input_html, desc)
+{
+   return '<div class="ui-admin-control-field">' +
+      '<label class="ui-admin-control-field-title" for="'+ id +'">'+ label +'</label>' +
+      (desc? '<div class="ui-admin-control-field-desc">'+ desc +'</div>' : '') +
+      '<div style="margin-top:8px;">'+ input_html +'</div>' +
+   '</div>';
+}
+
+function soft_sdr_input(key, placeholder, type)
+{
+   var id = 'id-soft-sdr-' + key;
+   return '<input id="'+ id +'" data-soft-key="'+ key +'" class="w3-input ui-input" type="'+ (type || 'text') +'" placeholder="'+ (placeholder || '') +'">';
+}
+
+function soft_sdr_select(key, options)
+{
+   var id = 'id-soft-sdr-' + key;
+   var html = '<select id="'+ id +'" data-soft-key="'+ key +'" class="w3-select ui-select">';
+   options.forEach(function(opt) {
+      html += '<option value="'+ opt[0] +'">'+ opt[1] +'</option>';
+   });
+   html += '</select>';
+   return html;
+}
+
+function soft_sdr_html()
+{
+   var actions_body =
+      '<div class="ui-admin-control-actions ui-soft-sdr-top-actions">' +
+         '<div class="ui-admin-control-action">' +
+            '<div class="ui-admin-control-action-copy">' +
+               '<div class="ui-admin-control-action-title">Save configuration</div>' +
+               '<div id="id-soft-sdr-status" class="ui-admin-control-action-desc">' +
+                  'Settings are stored in <code>svo888.conf</code>. Restart the server to apply changes.' +
+               '</div>' +
+            '</div>' +
+            '<div class="ui-soft-sdr-buttons">' +
+               '<button type="button" class="w3-btn ui-button" onclick="soft_sdr_focus()">Reload</button>' +
+               '<button type="button" class="w3-btn ui-button w3-aqua" onclick="soft_sdr_save(false)">Save</button>' +
+            '</div>' +
+         '</div>' +
+         '<div class="ui-admin-control-action">' +
+            '<div class="ui-admin-control-action-copy">' +
+               '<div class="ui-admin-control-action-title">Apply &amp; restart</div>' +
+               '<div id="id-soft-sdr-runtime" class="ui-admin-control-action-desc">Loading live SDR status...</div>' +
+            '</div>' +
+            '<button type="button" class="w3-btn ui-button w3-green ui-admin-control-action-button" onclick="soft_sdr_save(true)">Save &amp; Restart</button>' +
+         '</div>' +
+      '</div>';
+
+   var source_body =
+      '<div class="ui-admin-control-fields">' +
+         soft_sdr_field('id-soft-sdr-SOFT_IQ_SRC', 'IQ Source',
+            soft_sdr_select('SOFT_IQ_SRC', [
+               ['auto', 'auto (SDRplay → TCP → Synth)'],
+               ['sdrplay', 'sdrplay (API v3)'],
+               ['tcp', 'tcp (GNU Radio / SoapySDR)'],
+               ['synth', 'synth (Built-in Sandbox)']
+            ]), 'Режим выбора источника IQ') +
+         soft_sdr_field('id-soft-sdr-WEBSDR_HARNESS_PORT', 'Web UI Port',
+            soft_sdr_input('WEBSDR_HARNESS_PORT', '8073', 'number'), 'HTTP / WebSocket порт сервера') +
+         soft_sdr_field('id-soft-sdr-SOFT_IQ_CF', 'Center Frequency (Hz)',
+            soft_sdr_input('SOFT_IQ_CF', '8000000', 'number'), 'Центральная частота, Гц (напр. 8000000 = 8 МГц)') +
+         soft_sdr_field('id-soft-sdr-SOFT_IQ_SR', 'Sample Rate (Hz)',
+            soft_sdr_input('SOFT_IQ_SR', '10000000', 'number'), 'Дискретизация, Гц (48000 .. 10000000)') +
+         soft_sdr_field('id-soft-sdr-SOFT_IQ_RX_CHANS', 'RX Audio Channels',
+            soft_sdr_input('SOFT_IQ_RX_CHANS', '100', 'number'), 'Макс. аудио-слотов (1..128)') +
+         soft_sdr_field('id-soft-sdr-SOFT_IQ_WF_CHANS', 'Waterfall Channels',
+            soft_sdr_input('SOFT_IQ_WF_CHANS', '100', 'number'), 'Макс. водопадов (1..128)') +
+      '</div>' +
+      '<div class="ui-soft-sdr-presets">' +
+         '<span class="ui-label">Presets:</span>' +
+         '<button type="button" class="w3-btn ui-button" onclick="soft_sdr_preset(5000000, 10000000)">0–10 МГц (10 MSPS)</button>' +
+         '<button type="button" class="w3-btn ui-button" onclick="soft_sdr_preset(8000000, 10000000)">3–13 МГц (10 MSPS)</button>' +
+         '<button type="button" class="w3-btn ui-button" onclick="soft_sdr_preset(7100000, 2000000)">40m (2 MSPS)</button>' +
+         '<button type="button" class="w3-btn ui-button" onclick="soft_sdr_preset(14100000, 2000000)">20m (2 MSPS)</button>' +
+         '<button type="button" class="w3-btn ui-button" onclick="soft_sdr_preset(9995000, 48000)">TCP 48 kSPS</button>' +
+      '</div>';
+
+   var sdrplay_body =
+      '<div class="ui-admin-control-fields">' +
+         soft_sdr_field('id-soft-sdr-SDRPLAY_USB', 'USB Transfer Mode',
+            soft_sdr_select('SDRPLAY_USB', [
+               ['bulk', 'BULK (0 drops @ 10 MSPS)'],
+               ['isoch', 'ISOCH (legacy)']
+            ]), 'BULK рекомендуется для 6–10 MSPS') +
+         soft_sdr_field('id-soft-sdr-SDRPLAY_BW', 'IF Bandwidth (kHz)',
+            soft_sdr_select('SDRPLAY_BW', [
+               ['0', 'Auto (by Sample Rate)'],
+               ['200', '200 kHz'],
+               ['300', '300 kHz'],
+               ['600', '600 kHz'],
+               ['1536', '1536 kHz'],
+               ['5000', '5000 kHz'],
+               ['6000', '6000 kHz'],
+               ['7000', '7000 kHz'],
+               ['8000', '8000 kHz']
+            ]), 'Полоса аналогового фильтра IF') +
+         soft_sdr_field('id-soft-sdr-SDRPLAY_IF_GR', 'Manual IF Gain Reduction (dB)',
+            soft_sdr_input('SDRPLAY_IF_GR', '32', 'number'), '20..59 дБ (меньше = выше усиление)') +
+         soft_sdr_field('id-soft-sdr-SDRPLAY_LNA', 'LNA State',
+            soft_sdr_input('SDRPLAY_LNA', '0', 'number'), '0 = макс. усиление, больше = ослабление') +
+         soft_sdr_field('id-soft-sdr-SDRPLAY_AGC', 'Hardware AGC',
+            soft_sdr_select('SDRPLAY_AGC', [
+               ['0', 'Off (Manual — stable waterfall)'],
+               ['1', 'On (Auto AGC)']
+            ]), 'В ручном режиме полка ВФ не прыгает') +
+         soft_sdr_field('id-soft-sdr-SDRPLAY_AGC_SETPOINT', 'AGC Setpoint (dBFS)',
+            soft_sdr_input('SDRPLAY_AGC_SETPOINT', '-30', 'number'), 'Целевой уровень при включённом AGC') +
+         soft_sdr_field('id-soft-sdr-SDRPLAY_ANT', 'Antenna Port',
+            soft_sdr_select('SDRPLAY_ANT', [
+               ['A', 'Port A'],
+               ['B', 'Port B'],
+               ['C', 'Port C'],
+               ['HiZ', 'Hi-Z']
+            ]), 'Выбор антенного входа RSP') +
+         soft_sdr_field('id-soft-sdr-SDRPLAY_PPM', 'Frequency Correction (ppm)',
+            soft_sdr_input('SDRPLAY_PPM', '0', 'number'), 'Калибровка опорного генератора') +
+         soft_sdr_field('id-soft-sdr-SDRPLAY_NOTCH', 'MW/FM Notch',
+            soft_sdr_select('SDRPLAY_NOTCH', [['0', 'Off'], ['1', 'On']]), 'Режекторный фильтр вещательных станций') +
+         soft_sdr_field('id-soft-sdr-SDRPLAY_DAB_NOTCH', 'DAB Notch',
+            soft_sdr_select('SDRPLAY_DAB_NOTCH', [['0', 'Off'], ['1', 'On']]), 'Режекторный DAB фильтр') +
+         soft_sdr_field('id-soft-sdr-SDRPLAY_BIAST', 'Bias-T Power',
+            soft_sdr_select('SDRPLAY_BIAST', [['0', 'Off'], ['1', 'On (4.7V)']]), 'Питание внешнего МШУ по кабелю') +
+         soft_sdr_field('id-soft-sdr-SDRPLAY_SERIAL', 'Device Serial (optional)',
+            soft_sdr_input('SDRPLAY_SERIAL', 'auto', 'text'), 'Пусто = первое найденное устройство') +
+      '</div>';
+
+   var dsp_body =
+      '<div class="ui-admin-control-fields">' +
+         soft_sdr_field('id-soft-sdr-SOFT_WF_PYRAMID', 'Shared Per-Zoom FFT',
+            soft_sdr_select('SOFT_WF_PYRAMID', [
+               ['1', 'Enabled (100+ users @ ~20% CPU)'],
+               ['0', 'Disabled (legacy per-user DDC)']
+            ]), 'Отдельный общий FFT на каждый активный зум z0..z13') +
+         soft_sdr_field('id-soft-sdr-SOFT_WF_WIN', 'Waterfall Window',
+            soft_sdr_select('SOFT_WF_WIN', [
+               ['bh', 'Blackman-Harris (-92 dB, recommended)'],
+               ['blackman', 'Blackman (-58 dB, narrower)'],
+               ['hann', 'Hanning (-31.5 dB)']
+            ]), 'Оконная функция общего FFT-водопада') +
+         soft_sdr_field('id-soft-sdr-SOFT_WF_FFT_THREADS', 'FFTW Worker Threads',
+            soft_sdr_input('SOFT_WF_FFT_THREADS', '3', 'number'), 'Потоки FFTW для глубоких зумов (1..6)') +
+         soft_sdr_field('id-soft-sdr-SOFT_IQ_DCBLOCK', 'DC Spike Removal',
+            soft_sdr_select('SOFT_IQ_DCBLOCK', [['1', 'On'], ['0', 'Off']]), 'Убирает центральную несущую Zero-IF') +
+         soft_sdr_field('id-soft-sdr-SOFT_IQ_GAIN_DB', 'Software Gain Trim (dB)',
+            soft_sdr_input('SOFT_IQ_GAIN_DB', '0', 'number'), 'Программный сдвиг уровня IQ') +
+         soft_sdr_field('id-soft-sdr-SOFT_IQ_PREBUF_MS', 'Audio Pre-Buffer (ms)',
+            soft_sdr_input('SOFT_IQ_PREBUF_MS', '80', 'number'), 'Буфер аудио 20..250 мс (80 мс оптимум)') +
+      '</div>';
+
+   var tcp_body =
+      '<div class="ui-admin-control-fields">' +
+         soft_sdr_field('id-soft-sdr-SOFT_IQ_PORT', 'TCP Listen Port',
+            soft_sdr_input('SOFT_IQ_PORT', '5000', 'number'), '0 = отключить TCP-сервер') +
+         soft_sdr_field('id-soft-sdr-SOFT_IQ_FMT', 'Sample Format',
+            soft_sdr_select('SOFT_IQ_FMT', [
+               ['cf32', 'cf32 (complex float32)'],
+               ['cs16', 'cs16 (complex int16)']
+            ]), 'Формат сэмплов от GNU Radio / SoapySDR') +
+      '</div>';
+
+   var s =
+      '<div id="id-soft-sdr-form" class="ui-admin-soft-sdr">' +
+         admin_page_header('HARDWARE & SOFT-FPGA', 'SDR & Hardware',
+            'Configure SDRplay API v3, IQ source, frequency range, shared waterfall FFT and TCP stream.') +
+         '<div class="ui-admin-section-grid">' +
+            admin_section('Configuration & apply',
+               'Save settings to svo888.conf and restart the server when ready',
+               actions_body, 'ui-admin-section-wide') +
+            admin_section('IQ Source & Band',
+               'Источник сигнала, центральная частота, полоса и слоты',
+               source_body) +
+            admin_section('SDRplay API v3 (RSP1 / MSI.SDR)',
+               'Усиление, фильтр IF, USB-режим и антенна',
+               sdrplay_body) +
+            admin_section('Waterfall Engine & IQ DSP',
+               'Общий по-зумовый FFT, оконная функция и буферизация',
+               dsp_body) +
+            admin_section('TCP IQ Stream (GNU Radio / SoapySDR)',
+               'Приём сырого IQ потока по сети',
+               tcp_body) +
+         '</div>' +
+      '</div>';
+
+   return w3_div('id-soft_sdr w3-hide ui-admin-soft-sdr-page', s);
+}
+
+function soft_sdr_focus()
+{
+   ext_send('ADM soft_sdr_get');
+}
+
+function soft_sdr_preset(cf, sr)
+{
+   var el_cf = w3_el('id-soft-sdr-SOFT_IQ_CF');
+   var el_sr = w3_el('id-soft-sdr-SOFT_IQ_SR');
+   if (el_cf) el_cf.value = String(cf);
+   if (el_sr) el_sr.value = String(sr);
+   var st = w3_el('id-soft-sdr-status');
+   if (st) st.innerHTML = 'Пресет подставлен: CF=' + (cf / 1e6).toFixed(3) + ' MHz, SR=' + (sr / 1e3).toFixed(0) + ' kSPS. Нажми <b>Save &amp; Restart</b>.';
+}
+
+function soft_sdr_cfg_cb(data)
+{
+   soft_sdr_state.loaded = true;
+   var rt = data.runtime || {};
+   var cfg_map = data.cfg || {};
+
+   var rt_el = w3_el('id-soft-sdr-runtime');
+   if (rt_el) {
+      var sr_str = rt.sr ? ((rt.sr >= 1000000) ? (rt.sr / 1e6).toFixed(2) + ' MSPS' : (rt.sr / 1e3).toFixed(0) + ' kSPS') : '?';
+      var cf_str = rt.cf ? (rt.cf / 1e6).toFixed(3) + ' MHz' : '?';
+      rt_el.innerHTML =
+         'Active: <b>' + kiwi_clean_html(String(rt.mode || 'Unknown')) + '</b> · ' +
+         'CF <b>' + cf_str + '</b> · SR <b>' + sr_str + '</b> · ' +
+         'Slots <b>' + (rt.rx_chans || 0) + ' RX / ' + (rt.wf_chans || 0) + ' WF</b> · ' +
+         'Shared FFT: <b>' + (rt.pyr ? 'ON' : 'OFF') + '</b>';
+   }
+
+   Object.keys(cfg_map).forEach(function(k) {
+      var el = w3_el('id-soft-sdr-' + k);
+      if (el) el.value = String(cfg_map[k]);
+   });
+}
+
+function soft_sdr_save(do_restart)
+{
+   var form = document.getElementById('id-soft-sdr-form');
+   var nodes = form ? form.querySelectorAll('[data-soft-key]') : document.querySelectorAll('[data-soft-key]');
+   var lines = [];
+   for (var i = 0; i < nodes.length; i++) {
+      var k = nodes[i].getAttribute('data-soft-key');
+      var v = String(nodes[i].value || '').trim();
+      lines.push(k + '=' + v);
+   }
+   var st = w3_el('id-soft-sdr-status');
+   if (!lines.length) {
+      if (st) st.innerHTML = '<span class="w3-text-red">Ошибка: не найдены поля настроек в DOM.</span>';
+      return;
+   }
+   soft_sdr_state.pending_restart = !!do_restart;
+   if (st) st.innerHTML = 'Сохранение <code>svo888.conf</code> (' + lines.length + ' параметров)...';
+   ext_send('ADM soft_sdr_save=' + encodeURIComponent(lines.join('\n')));
+}
+
+function soft_sdr_saved_cb(res)
+{
+   var st = w3_el('id-soft-sdr-status');
+   if (res && res.ok) {
+      if (soft_sdr_state.pending_restart) {
+         soft_sdr_state.pending_restart = false;
+         if (st) st.innerHTML = '<span class="w3-text-green">Сохранено! Перезапуск сервера...</span>';
+         admin_restart_now_cb();
+      } else {
+         if (st) st.innerHTML = '<span class="w3-text-green">Сохранено в <code>svo888.conf</code>!</span> Нажми <b>Save &amp; Restart</b> или Restart в шапке для применения.';
+         w3_restart_cb();
+         soft_sdr_focus();
+      }
+   } else {
+      soft_sdr_state.pending_restart = false;
+      if (st) st.innerHTML = '<span class="w3-text-red">Ошибка сохранения: ' + kiwi_clean_html(String((res && res.err) || 'unknown')) + '</span>';
+   }
+}
+
 function admin_draw(sdr_mode)
 {
 	var ael = w3_el("id-admin");
 	var ci = 0;
 	
 	var s = '';
-	if (!sdr_mode) s += w3_nav(admin_colors[ci++], 'GPS', 'gps', 'admin_nav');
+	if (!sdr_mode) s += w3_nav(admin_colors[ci++ % admin_colors.length], 'GPS', 'gps', 'admin_nav');
 	s +=
-      w3_nav(admin_colors[ci++], 'Status', 'status', 'admin_nav') +
-      (sdr_mode? w3_nav(admin_colors[ci++], 'Usage', 'usage', 'admin_nav') : '') +
-      w3_nav(admin_colors[ci++], 'Control', 'control', 'admin_nav') +
-      w3_nav(admin_colors[ci++], 'Connect', 'connect', 'admin_nav');
+      w3_nav(admin_colors[ci++ % admin_colors.length], 'Status', 'status', 'admin_nav') +
+      w3_nav(admin_colors[ci++ % admin_colors.length], 'SDR', 'soft_sdr', 'admin_nav') +
+      (sdr_mode? w3_nav(admin_colors[ci++ % admin_colors.length], 'Usage', 'usage', 'admin_nav') : '') +
+      w3_nav(admin_colors[ci++ % admin_colors.length], 'Control', 'control', 'admin_nav') +
+      w3_nav(admin_colors[ci++ % admin_colors.length], 'Connect', 'connect', 'admin_nav');
 	if (sdr_mode)
 	   s +=
          //w3_nav(admin_colors[ci++], 'Channels', 'channels', 'admin_nav') +
-         w3_nav(admin_colors[ci++], 'Config', 'config', 'admin_nav') +
-         w3_nav(admin_colors[ci++], 'Webpage', 'webpage', 'admin_nav') +
-         w3_nav(admin_colors[ci++], 'Public', 'sdr_hu', 'admin_nav') +
-         w3_nav(admin_colors[ci++], 'DX', 'dx', 'admin_nav');
+         w3_nav(admin_colors[ci++ % admin_colors.length], 'Config', 'config', 'admin_nav') +
+         w3_nav(admin_colors[ci++ % admin_colors.length], 'Webpage', 'webpage', 'admin_nav') +
+         w3_nav(admin_colors[ci++ % admin_colors.length], 'Public', 'sdr_hu', 'admin_nav') +
+         w3_nav(admin_colors[ci++ % admin_colors.length], 'DX', 'dx', 'admin_nav');
    s += 
-      w3_nav(admin_colors[ci++], 'Update', 'update', 'admin_nav') +
-      w3_nav(admin_colors[ci++], 'Network', 'network', 'admin_nav') +
-      (sdr_mode? w3_nav(admin_colors[ci++], 'GPS', 'gps', 'admin_nav') : '') +
-      w3_nav(admin_colors[ci++], 'Log', 'log', 'admin_nav') +
-      w3_nav(admin_colors[ci++], 'Console', 'console', 'admin_nav') +
-      (sdr_mode? w3_nav(admin_colors[ci++], 'Extensions', 'extensions', 'admin_nav') : '') +
-      w3_nav(admin_colors[ci++], 'Security', 'security', 'admin_nav');
+      w3_nav(admin_colors[ci++ % admin_colors.length], 'Update', 'update', 'admin_nav') +
+      w3_nav(admin_colors[ci++ % admin_colors.length], 'Network', 'network', 'admin_nav') +
+      (sdr_mode? w3_nav(admin_colors[ci++ % admin_colors.length], 'GPS', 'gps', 'admin_nav') : '') +
+      w3_nav(admin_colors[ci++ % admin_colors.length], 'Log', 'log', 'admin_nav') +
+      w3_nav(admin_colors[ci++ % admin_colors.length], 'Console', 'console', 'admin_nav') +
+      (sdr_mode? w3_nav(admin_colors[ci++ % admin_colors.length], 'Extensions', 'extensions', 'admin_nav') : '') +
+      w3_nav(admin_colors[ci++ % admin_colors.length], 'Security', 'security', 'admin_nav');
 
 	ael.innerHTML =
 		w3_div('id-admin-header-container',
-			'<header class="ui-admin-titlebar"><div><span>WEB-888</span><h1>Administration</h1></div>' +
+			'<header class="ui-admin-titlebar"><div><span>СВО-888</span><h1>Administration</h1></div>' +
 			   '<div class="ui-admin-titlebar-actions">' +
 			      '<div class="ui-admin-titlebar-status">Receiver configuration</div>' +
 			      '<div id="id-admin-theme-actions"></div>' +
@@ -3815,13 +4091,13 @@ function admin_draw(sdr_mode)
 			
 			w3_divs('id-restart w3-hide ui-admin-notice/w3-valign',
 				'<header class="w3-show-inline-block ui-status ui-status-danger"><h5>Restart required for changes to take effect</h5></header>' +
-				w3_div('w3-show-inline-block', w3_button('w3-green w3-margin-L-16', 'Web-888 server restart', 'admin_restart_now_cb')) +
+				w3_div('w3-show-inline-block', w3_button('w3-green w3-margin-L-16', 'СВО-888 server restart', 'admin_restart_now_cb')) +
 				w3_div('w3-show-inline-block', w3_button('w3-yellow w3-margin-L-16', 'Cancel', 'admin_restart_cancel_cb'))
 			) +
 			
 			w3_divs('id-reboot w3-hide ui-admin-notice/w3-valign',
 				'<header class="w3-show-inline-block ui-status ui-status-danger"><h5>Reboot required for changes to take effect</h5></header>' +
-				w3_div('w3-show-inline-block', w3_button('w3-green w3-margin-L-16', 'Web-888 reboot', 'admin_reboot_now_cb')) +
+				w3_div('w3-show-inline-block', w3_button('w3-green w3-margin-L-16', 'СВО-888 reboot', 'admin_reboot_now_cb')) +
 				w3_div('w3-show-inline-block', w3_button('w3-yellow w3-margin-L-16', 'Cancel', 'admin_reboot_cancel_cb'))
 			) +
 			
@@ -3830,7 +4106,7 @@ function admin_draw(sdr_mode)
 			) +
 
 			w3_div('id-build-reboot w3-valign w3-hide ui-admin-notice',
-				'<header class="ui-status ui-status-danger"><h5>Web-888 will reboot after build</h5></header>'
+				'<header class="ui-status ui-status-danger"><h5>СВО-888 will reboot after build</h5></header>'
 			) +
 
 			w3_div('id-admin-closed w3-valign w3-hide ui-admin-notice',
@@ -3840,9 +4116,9 @@ function admin_draw(sdr_mode)
 	modern_ui_mount('id-admin-theme-actions');
 	
 	if (sdr_mode)
-	   s = status_html() + usage_html();
+	   s = status_html() + soft_sdr_html() + usage_html();
 	else
-	   s = gps_html() + status_html();
+	   s = gps_html() + status_html() + soft_sdr_html();
 
 	s +=
 		control_html() +
@@ -3868,7 +4144,7 @@ function admin_draw(sdr_mode)
 	ael.innerHTML += s;
 	ael.classList.add('ui-admin-shell');
 	[
-	   'status', 'usage', 'control', 'connect', 'config', 'webpage', 'sdr_hu', 'dx',
+	   'status', 'soft_sdr', 'usage', 'control', 'connect', 'config', 'webpage', 'sdr_hu', 'dx',
 	   'update', 'network', 'gps', 'log', 'console', 'extensions', 'security'
 	].forEach(function(id) {
 	   var section = w3_el(id);
@@ -3956,7 +4232,7 @@ function admin_update(p)
 	
 	// rx.rx-888.com registration status
 	if (adm.kiwisdr_com_register && admin.reg_status.kiwisdr_com != undefined && admin.reg_status.kiwisdr_com != '') {
-	   w3_innerHTML('id-kiwisdr_com-reg-status', 'Web-888 public list registration: successful');
+	   w3_innerHTML('id-kiwisdr_com-reg-status', 'СВО-888 public list registration: successful');
 	}
 	
 	// GPS has had a solution, show buttons
@@ -4237,6 +4513,14 @@ function admin_recv(data)
 			   //console.log('ant_switch_nch='+ param[1]);
 			   w3_call('ant_switch_config_html2', +param[1]);
 			   break;
+
+			case "soft_sdr_cfg":
+			   soft_sdr_cfg_cb(kiwi_JSON_parse('soft_sdr_cfg', decodeURIComponent(param[1])) || {});
+			   break;
+
+			case "soft_sdr_saved":
+			   soft_sdr_saved_cb(kiwi_JSON_parse('soft_sdr_saved', decodeURIComponent(param[1])) || {});
+			   break;
 				
 			default:
 				console.log('ADMIN UNKNOWN: '+ param[0] +'='+ param[1]);
@@ -4261,7 +4545,7 @@ function w3_reboot_cb()
 function admin_restart_now_cb()
 {
 	ext_send('SET restart');
-	wait_then_reload_page(10, 'Restarting Web-888 server');
+	wait_then_reload_page(10, 'Restarting СВО-888 server');
 }
 
 function admin_restart_cancel_cb()
@@ -4273,7 +4557,7 @@ function admin_restart_cancel_cb()
 function admin_reboot_now_cb()
 {
 	ext_send('SET reboot');
-	wait_then_reload_page(45, 'Rebooting Web-888');
+	wait_then_reload_page(45, 'Rebooting СВО-888');
 }
 
 function admin_reboot_cancel_cb()

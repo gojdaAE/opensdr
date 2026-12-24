@@ -61,7 +61,7 @@ Boston, MA  02110-1301, USA.
 kiwi_t kiwi;
 
 int version_maj, version_min;
-int rx_chans, wf_chans, nrx_samps, snd_rate, rx_decim, fpga_rx_decim;
+int rx_chans, wf_chans, nrx_samps, snd_rate, rx_decim, fpga_rx_decim, rx_osr = 1;
 
 int ev_dump = 0, tone, down, gps_chans = GPS_MAX_CHANS, rx_num, wf_num,
     navg = 1, meas, monitors_max, bg,
@@ -88,6 +88,11 @@ void kiwi_restart() {
 int main(int argc, char* argv[]) {
     bool err;
 
+#ifdef _WIN32
+    win32_init_runtime();
+    win32_set_ctrl_handler(peri_free);
+#endif
+
     version_maj = VERSION_MAJ;
     version_min = VERSION_MIN;
 
@@ -112,7 +117,11 @@ int main(int argc, char* argv[]) {
     shmem_init();
     printf_init();
 
+#ifdef _WIN32
+    win32_mkdir_p(DIR_DATA);
+#else
     system("mkdir -p " DIR_DATA);
+#endif
 
 #define ARG(s) (strcmp(argv[ai], s) == 0)
 #define ARGP() argv[++ai]
@@ -247,11 +256,11 @@ int main(int argc, char* argv[]) {
     peri_init();
 
     uint32_t signature = fpga_signature();
-    rx_chans = signature & 0x0f;
+    rx_chans = signature & 0xff;
     if (kiwi.wf_share)
         wf_chans = rx_chans; // always give most wf channels
     else
-        wf_chans = (signature >> 8) & 0x0f;
+        wf_chans = (signature >> 8) & 0xff;
 
     snd_rate = 12000 * (1 + kiwi.snd_rate);// * 2;
     if (kiwi.airband) {
@@ -268,8 +277,22 @@ int main(int argc, char* argv[]) {
         rx_decim = (int)(ADC_CLOCK_TYP / snd_rate);
         fpga_rx_decim = rx_decim / 256;
     }
-    lprintf("firmware: rx_decim=%d fpga_decim=%d sndrate=%dkHz real_rate=%.3f\n",
-        rx_decim, fpga_rx_decim, snd_rate / 1000, ADC_CLOCK_TYP / rx_decim);
+#ifdef NATIVE_HARNESS
+    rx_osr = 1;
+#else
+    // Software RX_CICF oversampling: run FPGA CIC at 4x (48 kHz) or 2x (24 kHz)
+    // while keeping fpga_rx_decim >= 10 (stock 48 kHz HF limit) and decimate with FIR in data_pump.cpp
+    if ((fpga_rx_decim % 4 == 0) && (fpga_rx_decim / 4 >= 10)) {
+        rx_osr = 4;
+    } else if ((fpga_rx_decim % 2 == 0) && (fpga_rx_decim / 2 >= 10)) {
+        rx_osr = 2;
+    } else {
+        rx_osr = 1;
+    }
+    fpga_rx_decim /= rx_osr;
+#endif
+    lprintf("firmware: rx_decim=%d fpga_decim=%d rx_osr=%d sndrate=%dkHz real_rate=%.3f\n",
+        rx_decim, fpga_rx_decim, rx_osr, snd_rate / 1000, ADC_CLOCK_TYP / rx_decim);
 
     bool no_wf = cfg_bool("no_wf", &err, CFG_OPTIONAL);
     if (err) no_wf = false;
@@ -281,7 +304,7 @@ int main(int argc, char* argv[]) {
     assert(wf_chans <= MAX_WF_CHANS);
 
     nrx_samps = NRX_SAMPS_CHANS(rx_chans);
-    lprintf("firmware: RX rx_decim=%d USE_RX_CICF=%d\n", rx_decim, 0);
+    lprintf("firmware: RX rx_decim=%d USE_RX_CICF=%d\n", rx_decim, rx_osr > 1 ? 1 : 0);
     lprintf("firmware: RX srate=%.3f(%d) samps=%d\n",
             ext_update_get_sample_rateHz(ADC_CLK_TYP), snd_rate, nrx_samps);
 
@@ -339,7 +362,14 @@ int main(int argc, char* argv[]) {
         if (_kiwi_restart)
         {
             mqtt_publish("stop", "");
+#ifdef _WIN32
+            printf("ADMIN: restarting SVO-888 (releasing hardware)...\n");
+            fflush(stdout);
+            peri_free();
+            _exit(42);
+#else
             kiwi_exit(0);
+#endif
         }
     }
 }

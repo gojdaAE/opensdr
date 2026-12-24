@@ -262,7 +262,7 @@ void fpga_read_rx(void* buf, uint32_t size) {
         if (read_op.readed != read_op.length) {
             read_op.address += read_op.readed;
             read_op.length -= read_op.readed;
-            TaskSleepMsec(10);
+            TaskSleepMsec(rx_osr > 1 ? 2 : 10);
         }
         else {
             break;
