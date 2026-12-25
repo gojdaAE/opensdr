@@ -35,7 +35,7 @@ set(CMAKE_C_FLAGS_DEBUG "-g -O0")
 set(CMAKE_C_FLAGS_RELEASE "-g -O3")
 
 if(WIN32)
-    set(PLATFORM_INC "${UPSTREAM_DIR}/win32/include" "${UPSTREAM_DIR}/win32" zynq)
+    set(PLATFORM_INC "${UPSTREAM_DIR}/win32/include" "${UPSTREAM_DIR}/win32" "${UPSTREAM_DIR}/native" zynq)
     set(SDRPLAY_INC_DIR "C:/Program Files/SDRplay/API/inc")
     if(EXISTS "${SDRPLAY_INC_DIR}/sdrplay_api.h")
         message(STATUS "Found SDRplay API v3 headers: ${SDRPLAY_INC_DIR}")
@@ -43,12 +43,27 @@ if(WIN32)
         add_compile_definitions(HAVE_SDRPLAY_API)
     endif()
 else()
-    set(PLATFORM_INC zynq)
+    set(PLATFORM_INC "${UPSTREAM_DIR}/native" zynq)
+    set(_sp_candidates "/usr/local/include" "/usr/include")
+    if(DEFINED SDRPLAY_INC_DIR AND NOT "${SDRPLAY_INC_DIR}" STREQUAL "")
+        list(INSERT _sp_candidates 0 "${SDRPLAY_INC_DIR}")
+    endif()
+    foreach(_sp_inc ${_sp_candidates})
+        if(EXISTS "${_sp_inc}/sdrplay_api.h")
+            message(STATUS "Found SDRplay API v3 headers: ${_sp_inc}")
+            list(APPEND PLATFORM_INC "${_sp_inc}")
+            add_compile_definitions(HAVE_SDRPLAY_API)
+            break()
+        endif()
+    endforeach()
 endif()
 if(NATIVE_HARNESS)
     set(PLATFORM_SRCS
         "${UPSTREAM_DIR}/native/eeprom.cpp"
         "${UPSTREAM_DIR}/native/peri.cpp"
+        "${UPSTREAM_DIR}/native/sdrplay_bridge.cpp"
+        "${UPSTREAM_DIR}/native/rtlsdr_bridge.cpp"
+        "${UPSTREAM_DIR}/native/rx888_bridge.cpp"
         "${UPSTREAM_DIR}/native/system.cpp"
         "${UPSTREAM_DIR}/zynq/leds.cpp"
         "${UPSTREAM_DIR}/zynq/timer.cpp"
@@ -56,7 +71,6 @@ if(NATIVE_HARNESS)
     if(WIN32)
         list(APPEND PLATFORM_SRCS
             "${UPSTREAM_DIR}/win32/win_compat.cpp"
-            "${UPSTREAM_DIR}/win32/sdrplay_bridge.cpp"
         )
     endif()
 else()
@@ -65,8 +79,8 @@ else()
     )
 endif()
 
-# Detect if host system is ARM
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm" OR CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
+# Detect if host system is 32-bit ARM (Zynq7000) vs x86_64 / aarch64
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm" AND NOT NATIVE_HARNESS)
     set(PLATFORM_FLAGS -march=armv7-a -mtune=cortex-a9 -mfpu=neon -mfloat-abi=hard  -mvectorize-with-neon-quad)
     set(PLATFORM_DEFINES 
             # for CMSIS
@@ -88,7 +102,7 @@ INCLUDE(GNUInstallDirs)
 pkg_check_modules(FFTW3 REQUIRED fftw3f)
 pkg_check_modules(ZLIB REQUIRED zlib)
 pkg_check_modules(FDKAAC REQUIRED fdk-aac)
-if(NOT WIN32)
+if(NOT WIN32 AND NOT NATIVE_HARNESS)
     pkg_check_modules(GPS REQUIRED libgps)
     pkg_check_modules(UNWIND REQUIRED libunwind)
 endif()
@@ -328,6 +342,19 @@ if(WIN32)
         winmm
         pthread
     )
+elseif(NATIVE_HARNESS)
+    target_link_options(websdr.bin PRIVATE -Wl,--as-needed)
+    target_link_libraries(websdr.bin PRIVATE
+        ${FFTW3_LIBRARIES}
+        fftw3f_threads
+        ${ZLIB_LIBRARIES}
+        ${FDKAAC_LIBRARIES}
+        ${CONFIG_LIBRARIES}
+        ${CURL_LIBRARIES}
+        ${SSL_LIBRARIES}
+        ${CMAKE_DL_LIBS}
+        pthread
+    )
 else()
     target_link_libraries(websdr.bin PRIVATE
         libfftw3f.a libfftw3f_threads.a
@@ -406,19 +433,21 @@ if(NATIVE_HARNESS AND NOT WIN32)
     )
     target_include_directories(test_bayes_hsmm PRIVATE "${UPSTREAM_DIR}")
 
-    find_program(NODE_COMMAND NAMES node REQUIRED)
-    add_test(
-        NAME native_mqtt
-        COMMAND ${NODE_COMMAND} ${UPSTREAM_DIR}/tests/native_mqtt_test.js
-            --binary $<TARGET_FILE:websdr.bin>
-    )
-    add_test(
-        NAME native_update
-        COMMAND ${NODE_COMMAND} ${UPSTREAM_DIR}/tests/native_update_test.js
-            --binary $<TARGET_FILE:websdr.bin>
-    )
-    set_tests_properties(native_mqtt native_update PROPERTIES RUN_SERIAL TRUE)
-    set_tests_properties(native_update PROPERTIES TIMEOUT 300)
+    find_program(NODE_COMMAND NAMES node)
+    if(NODE_COMMAND)
+        add_test(
+            NAME native_mqtt
+            COMMAND ${NODE_COMMAND} ${UPSTREAM_DIR}/tests/native_mqtt_test.js
+                --binary $<TARGET_FILE:websdr.bin>
+        )
+        add_test(
+            NAME native_update
+            COMMAND ${NODE_COMMAND} ${UPSTREAM_DIR}/tests/native_update_test.js
+                --binary $<TARGET_FILE:websdr.bin>
+        )
+        set_tests_properties(native_mqtt native_update PROPERTIES RUN_SERIAL TRUE)
+        set_tests_properties(native_update PROPERTIES TIMEOUT 300)
+    endif()
 endif()
 
 if(ENABLE_HDFL)
@@ -438,19 +467,14 @@ if (${CURRENT_MONTH_DAY} MATCHES "^0[0-9].*")
     string(SUBSTRING ${CURRENT_MONTH_DAY} 1 3 CURRENT_MONTH_DAY)
 endif()
 
-if(WIN32)
+if(WIN32 OR NATIVE_HARNESS)
     set(DIR_DATA ./kiwi.data)
     set(RUNTIME_CFG_DIR "./config")
     set(RUNTIME_SAMPLES_DIR "./config/samples")
 else()
     set(DIR_DATA /tmp/kiwi.data)
-    if(NATIVE_HARNESS)
-        set(RUNTIME_CFG_DIR "${PROJECT_BINARY_DIR}/config")
-        set(RUNTIME_SAMPLES_DIR "${PROJECT_BINARY_DIR}/config/samples")
-    else()
-        set(RUNTIME_CFG_DIR "/root/config")
-        set(RUNTIME_SAMPLES_DIR "/media/mmcblk0p1/config/samples")
-    endif()
+    set(RUNTIME_CFG_DIR "/root/config")
+    set(RUNTIME_SAMPLES_DIR "/media/mmcblk0p1/config/samples")
 endif()
 
 # Generate a version file based on year and month day
@@ -486,7 +510,7 @@ target_compile_definitions(websdr.bin PUBLIC
 
 if(ENABLE_ACARS)
     if(NATIVE_HARNESS)
-        set(ACARSDEC_RUNTIME_BIN "${PROJECT_BINARY_DIR}/acarsdec")
+        set(ACARSDEC_RUNTIME_BIN "./acarsdec")
     else()
         set(ACARSDEC_RUNTIME_BIN "/media/mmcblk0p1/acarsdec")
     endif()
@@ -682,7 +706,7 @@ foreach(file ${config_FILES})
 endforeach()
 add_custom_target(copy_config_target DEPENDS ${FILES_CONFIG_OUTPUT})
 
-if(NOT WIN32)
+if(NOT WIN32 AND NOT NATIVE_HARNESS)
     add_custom_command(
         COMMAND ${CMAKE_COMMAND} -E copy
             ${UPSTREAM_DIR}/extensions/DRM/FDK-AAC/lib/arm32/libfdk-aac.so.2.0.1

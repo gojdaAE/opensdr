@@ -27,9 +27,9 @@
 #include "rx.h"
 #include "clk.h"
 #include "peri.h"
-#ifdef _WIN32
+#include "rtlsdr_bridge.h"
+#include "rx888_bridge.h"
 #include "sdrplay_bridge.h"
-#endif
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -38,6 +38,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <pthread.h>
+#include <signal.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -86,6 +87,11 @@ constexpr int kWfNfft = 8192;
 constexpr size_t kIqRingPow2 = 23;
 constexpr size_t kIqRingSize = (1ULL << kIqRingPow2);
 constexpr size_t kIqRingMask = kIqRingSize - 1;
+
+// Power-of-2 ring buffer for real direct-sampling ADC (RX-888 MkII: 16M floats = 64 MB, allocated lazily)
+constexpr size_t kRealRingPow2 = 24;
+constexpr size_t kRealRingSize = (1ULL << kRealRingPow2);
+constexpr size_t kRealRingMask = kRealRingSize - 1;
 
 // Per-channel RX output FIFO (32768 frames: ~2.7s @ 12 kHz, ~0.91s @ 36 kHz)
 constexpr size_t kRxFifoFrames = 32768;
@@ -144,19 +150,23 @@ constexpr int kWfPyrLevels = 15; // indexed directly by zoom 0..14 (z0..z4 share
 
 struct WfPyramidFrame {
     int n_fft = 0;
+    int n_bins = 0;               // complex: n_fft (-sr/2..+sr/2); real: n_fft/2 (0..+sr/2)
+    bool is_real = false;
     double sr = 0.0;
     double cf = 0.0;
     uint64_t ts_ns = 0;
     uint64_t wp = 0;
-    std::vector<float> pwr;       // fftshifted power [0..n_fft-1]: f = cf - sr/2 .. cf + sr/2
+    std::vector<float> pwr;
     std::vector<float> mip16_max; // optional 16x max mipmap (for slot 0 wide zooms)
     std::vector<float> mip16_avg; // optional 16x avg mipmap (for slot 0 WF_CMA)
 };
 
 struct WfPyramidLevel {
     int n_fft = 0;
+    bool is_real = false;
     float win_cg = 0.5f;
     fftwf_complex* in_buf = nullptr;
+    float* r_in_buf = nullptr;
     fftwf_complex* out_buf = nullptr;
     fftwf_plan plan = nullptr;
     std::vector<float> bh_win;
@@ -196,11 +206,18 @@ struct SoftFpga {
     std::atomic<bool> tcp_connected{false};
     std::atomic<bool> sdrplay_enabled{false};
     std::atomic<double> sdrplay_sr{2000000.0};
+    std::atomic<bool> rtlsdr_enabled{false};
+    std::atomic<double> rtlsdr_sr{2400000.0};
+    std::atomic<bool> rx888_enabled{false};
+    std::atomic<double> rx888_sr{64000000.0};
+    std::atomic<bool> active_is_real{false};
     std::atomic<double> active_sr{192000.0};
     std::atomic<double> active_cf{7100000.0};
 
     std::vector<std::complex<float>> iq_ring;
     std::atomic<uint64_t> iq_write_pos{0};
+    std::vector<float> real_ring;
+    std::atomic<uint64_t> real_write_pos{0};
 
     // Interleaved RX output FIFO: [frame][ch * 2 + (I/Q)]
     std::mutex rx_mtx;
@@ -233,9 +250,9 @@ struct SoftFpga {
         rx_cv.notify_all();
         wf_pyr.wake_cv.notify_all();
         wf_pyr.ready_cv.notify_all();
-#ifdef _WIN32
         sdrplay_bridge_stop();
-#endif
+        rx888_bridge_stop();
+        rtlsdr_bridge_stop();
         soft_sock_t lfd = listen_fd.exchange(kInvalidSock);
         if (soft_sock_is_valid(lfd)) { shutdown(lfd, SHUT_RDWR); soft_close_sock(lfd); }
         soft_sock_t cfd = client_fd.exchange(kInvalidSock);
@@ -471,12 +488,14 @@ void generate_synthetic_iq(std::complex<float>* dst, int count, uint64_t start_n
 struct DdcPlans {
     double sr_in = 0.0;
     double sr_out = 0.0;
+    bool is_real = false;
     int n_in = 0;
     int h_in = 0;
     int n_out = 0;
     int h_out = 0;
 
     fftwf_complex* in_buf = nullptr;
+    float* real_in_buf = nullptr;
     fftwf_complex* spec_buf = nullptr;
     fftwf_complex* ch_spec = nullptr;
     fftwf_complex* ch_time = nullptr;
@@ -491,27 +510,30 @@ struct DdcPlans {
         if (fwd_plan) { fftwf_destroy_plan(fwd_plan); fwd_plan = nullptr; }
         if (inv_plan) { fftwf_destroy_plan(inv_plan); inv_plan = nullptr; }
         if (in_buf) { fftwf_free(in_buf); in_buf = nullptr; }
+        if (real_in_buf) { fftwf_free(real_in_buf); real_in_buf = nullptr; }
         if (spec_buf) { fftwf_free(spec_buf); spec_buf = nullptr; }
         if (ch_spec) { fftwf_free(ch_spec); ch_spec = nullptr; }
         if (ch_time) { fftwf_free(ch_time); ch_time = nullptr; }
     }
 
-    void init(double sr_in_hz, double sr_out_hz)
+    void init(double sr_in_hz, double sr_out_hz, bool real_input = false)
     {
         destroy();
         sr_in = sr_in_hz;
         sr_out = sr_out_hz;
+        is_real = real_input;
 
         const int sr_i = static_cast<int>(std::llround(sr_in_hz));
         const int sr_o = static_cast<int>(std::llround(sr_out_hz));
+        const int max_hop_in = is_real ? 360000 : 81920;
         int hop_hz = 0;
-        if ((sr_i % 200 == 0) && (sr_o % 200 == 0) && (sr_i / 200 <= 81920)) {
+        if ((sr_i % 200 == 0) && (sr_o % 200 == 0) && (sr_i / 200 <= max_hop_in)) {
             hop_hz = 200;
-        } else if ((sr_i % 100 == 0) && (sr_o % 100 == 0) && (sr_i / 100 <= 81920)) {
-            hop_hz = 100;
-        } else if ((sr_i % 250 == 0) && (sr_o % 250 == 0)) {
+        } else if ((sr_i % 250 == 0) && (sr_o % 250 == 0) && (sr_i / 250 <= max_hop_in)) {
             hop_hz = 250;
-        } else if ((sr_i % 50 == 0) && (sr_o % 50 == 0) && (sr_i / 50 <= 81920)) {
+        } else if ((sr_i % 100 == 0) && (sr_o % 100 == 0) && (sr_i / 100 <= max_hop_in)) {
+            hop_hz = 100;
+        } else if ((sr_i % 50 == 0) && (sr_o % 50 == 0) && (sr_i / 50 <= max_hop_in)) {
             hop_hz = 50;
         }
 
@@ -527,11 +549,20 @@ struct DdcPlans {
 
         {
             std::lock_guard<std::mutex> lk(g_fpga.fftw_mtx);
-            in_buf = fftwf_alloc_complex(n_in);
-            spec_buf = fftwf_alloc_complex(n_in);
             ch_spec = fftwf_alloc_complex(n_out);
             ch_time = fftwf_alloc_complex(n_out);
-            fwd_plan = fftwf_plan_dft_1d(n_in, in_buf, spec_buf, FFTW_FORWARD, FFTW_ESTIMATE);
+            if (is_real) {
+                real_in_buf = fftwf_alloc_real(n_in);
+                spec_buf = fftwf_alloc_complex(n_in / 2 + 1);
+                int nthr = (n_in >= 250000) ? std::min(2, g_fpga.cfg.wf_fft_threads) : 1;
+                if (nthr > 1) fftwf_plan_with_nthreads(nthr);
+                fwd_plan = fftwf_plan_dft_r2c_1d(n_in, real_in_buf, spec_buf, FFTW_ESTIMATE);
+                if (nthr > 1) fftwf_plan_with_nthreads(1);
+            } else {
+                in_buf = fftwf_alloc_complex(n_in);
+                spec_buf = fftwf_alloc_complex(n_in);
+                fwd_plan = fftwf_plan_dft_1d(n_in, in_buf, spec_buf, FFTW_FORWARD, FFTW_ESTIMATE);
+            }
             inv_plan = fftwf_plan_dft_1d(n_out, ch_spec, ch_time, FFTW_BACKWARD, FFTW_ESTIMATE);
         }
 
@@ -550,6 +581,8 @@ struct DdcPlans {
         for (int n = 0; n < L; n++) h_fir[n] /= sum;
 
         h_lp.assign(n_out, std::complex<float>(0.0f, 0.0f));
+        // Real ADC positive-sideband extraction needs 2x analytic signal gain
+        const double norm = (is_real ? 2.0 : 1.0) / static_cast<double>(n_in);
         for (int k = 0; k < n_out; k++) {
             double re = 0.0, im = 0.0;
             for (int n = 0; n < L; n++) {
@@ -557,12 +590,11 @@ struct DdcPlans {
                 re += h_fir[n] * std::cos(ang);
                 im += h_fir[n] * std::sin(ang);
             }
-            const double norm = 1.0 / static_cast<double>(n_in);
             h_lp[k] = std::complex<float>(static_cast<float>(re * norm), static_cast<float>(im * norm));
         }
 
-        printf("soft-fpga: DDC ready sr_in=%.0f Hz -> sr_out=%.0f Hz (N_in=%d, N_out=%d, hop=%.2f ms)\n",
-               sr_in, sr_out, n_in, n_out, 1000.0 * h_out / sr_out);
+        printf("soft-fpga: DDC ready (%s) sr_in=%.0f Hz -> sr_out=%.0f Hz (N_in=%d, N_out=%d, hop=%.2f ms)\n",
+               is_real ? "REAL r2c" : "IQ c2c", sr_in, sr_out, n_in, n_out, 1000.0 * h_out / sr_out);
         fflush(stdout);
     }
 };
@@ -589,16 +621,20 @@ void dsp_worker_loop()
     }
 
     DdcPlans ddc;
-    enum SrcMode { SRC_SYNTH = 0, SRC_TCP = 1, SRC_SDRPLAY = 2 };
+    enum SrcMode { SRC_SYNTH = 0, SRC_TCP = 1, SRC_SDRPLAY = 2, SRC_RTLSDR = 3, SRC_RX888 = 4 };
     SrcMode prev_mode = SRC_SYNTH;
     bool first_init = true;
     double cur_sr = 192000.0;
     double cur_cf = g_fpga.cfg.ext_cf;
+    bool cur_is_real = false;
+    g_fpga.active_is_real.store(false);
     g_fpga.active_sr.store(cur_sr);
     g_fpga.active_cf.store(cur_cf);
 
     std::vector<std::complex<float>> overlap;
     std::vector<std::complex<float>> hop_buf;
+    std::vector<float> real_overlap;
+    std::vector<float> real_hop_buf;
     std::vector<uint8_t> raw_bytes;
     std::vector<s4_t> out_block;
 
@@ -607,6 +643,7 @@ void dsp_worker_loop()
     uint64_t synth_sample = 0;
     uint32_t synth_rng = 0x51A09E3Bu;
     std::complex<float> dc_avg(0.0f, 0.0f);
+    float real_dc_avg = 0.0f;
     uint64_t synth_t0_ns = monotonic_ns();
     uint64_t synth_paced_samples = 0;
 
@@ -618,31 +655,48 @@ void dsp_worker_loop()
     while (g_fpga.running.load()) {
         soft_sock_t cfd = g_fpga.client_fd.load();
         bool use_tcp = soft_sock_is_valid(cfd);
-#ifdef _WIN32
         bool use_sdrplay = !use_tcp && sdrplay_bridge_is_active();
-#else
-        bool use_sdrplay = false;
-#endif
-        SrcMode mode = use_tcp ? SRC_TCP : (use_sdrplay ? SRC_SDRPLAY : SRC_SYNTH);
+        bool use_rx888  = !use_tcp && !use_sdrplay && rx888_bridge_is_active();
+        bool use_rtlsdr = !use_tcp && !use_sdrplay && !use_rx888 && rtlsdr_bridge_is_active();
+        SrcMode mode = use_tcp ? SRC_TCP
+                     : (use_sdrplay ? SRC_SDRPLAY
+                     : (use_rx888 ? SRC_RX888
+                     : (use_rtlsdr ? SRC_RTLSDR : SRC_SYNTH)));
 
         if (first_init || mode != prev_mode) {
             first_init = false;
             prev_mode = mode;
+            cur_is_real = (mode == SRC_RX888);
             if (mode == SRC_TCP) {
                 cur_sr = g_fpga.cfg.ext_sr;
+                cur_cf = g_fpga.cfg.ext_cf;
             } else if (mode == SRC_SDRPLAY) {
                 cur_sr = g_fpga.sdrplay_sr.load();
+                cur_cf = g_fpga.cfg.ext_cf;
+            } else if (mode == SRC_RX888) {
+                cur_sr = g_fpga.rx888_sr.load();
+                cur_cf = 0.0; // real baseband ADC: 0 .. Fs/2
+            } else if (mode == SRC_RTLSDR) {
+                cur_sr = g_fpga.rtlsdr_sr.load();
+                cur_cf = g_fpga.cfg.ext_cf;
             } else {
                 cur_sr = 192000.0;
+                cur_cf = g_fpga.cfg.ext_cf;
             }
-            cur_cf = g_fpga.cfg.ext_cf;
+            g_fpga.active_is_real.store(cur_is_real);
             g_fpga.active_sr.store(cur_sr);
             g_fpga.active_cf.store(cur_cf);
-            ddc.init(cur_sr, static_cast<double>(snd_rate));
-            overlap.assign(ddc.h_in, std::complex<float>(0.0f, 0.0f));
-            hop_buf.resize(ddc.h_in);
+            ddc.init(cur_sr, static_cast<double>(snd_rate), cur_is_real);
+            if (cur_is_real) {
+                real_overlap.assign(ddc.h_in, 0.0f);
+                real_hop_buf.resize(ddc.h_in);
+            } else {
+                overlap.assign(ddc.h_in, std::complex<float>(0.0f, 0.0f));
+                hop_buf.resize(ddc.h_in);
+            }
             blk_idx = 0;
             dc_avg = std::complex<float>(0.0f, 0.0f);
+            real_dc_avg = 0.0f;
             synth_t0_ns = monotonic_ns();
             synth_paced_samples = 0;
             stat_t0_ns = monotonic_ns();
@@ -710,7 +764,6 @@ void dsp_worker_loop()
                 dc_avg = dc_avg * 0.92f + blk_mean * 0.08f;
                 for (int i = 0; i < h_in; i++) hop_buf[i] -= dc_avg;
             }
-#ifdef _WIN32
         } else if (mode == SRC_SDRPLAY) {
             sdrplay_bridge_poll_events();
             if (!sdrplay_bridge_read(hop_buf.data(), h_in, 500)) {
@@ -723,7 +776,28 @@ void dsp_worker_loop()
                 dc_avg = dc_avg * 0.92f + blk_mean * 0.08f;
                 for (int i = 0; i < h_in; i++) hop_buf[i] -= dc_avg;
             }
-#endif
+        } else if (mode == SRC_RX888) {
+            if (!rx888_bridge_read_real(real_hop_buf.data(), h_in, 500)) {
+                continue;
+            }
+            if (g_fpga.cfg.dc_block) {
+                float blk_mean = 0.0f;
+                for (int i = 0; i < h_in; i++) blk_mean += real_hop_buf[i];
+                blk_mean /= static_cast<float>(h_in);
+                real_dc_avg = real_dc_avg * 0.92f + blk_mean * 0.08f;
+                for (int i = 0; i < h_in; i++) real_hop_buf[i] -= real_dc_avg;
+            }
+        } else if (mode == SRC_RTLSDR) {
+            if (!rtlsdr_bridge_read(hop_buf.data(), h_in, 500)) {
+                continue;
+            }
+            if (g_fpga.cfg.dc_block) {
+                std::complex<float> blk_mean(0.0f, 0.0f);
+                for (int i = 0; i < h_in; i++) blk_mean += hop_buf[i];
+                blk_mean /= static_cast<float>(h_in);
+                dc_avg = dc_avg * 0.92f + blk_mean * 0.08f;
+                for (int i = 0; i < h_in; i++) hop_buf[i] -= dc_avg;
+            }
         } else {
             generate_synthetic_iq(hop_buf.data(), h_in, synth_sample, cur_sr, synth_rng);
             synth_sample += static_cast<uint64_t>(h_in);
@@ -739,26 +813,47 @@ void dsp_worker_loop()
 
         const uint64_t dsp_t0 = monotonic_ns();
 
-        // 1. Push hop_buf into time-domain IQ ring buffer (source for ALL waterfall zooms)
-        {
-            uint64_t wp = g_fpga.iq_write_pos.load(std::memory_order_relaxed);
-            for (int i = 0; i < h_in; i++) {
-                g_fpga.iq_ring[(wp + static_cast<uint64_t>(i)) & kIqRingMask] = hop_buf[i];
+        if (cur_is_real) {
+            // 1. Push real_hop_buf into real_ring (source for ALL RX-888 waterfall zooms)
+            {
+                uint64_t wp = g_fpga.real_write_pos.load(std::memory_order_relaxed);
+                float* rring = g_fpga.real_ring.data();
+                const size_t s0 = static_cast<size_t>(wp & kRealRingMask);
+                const size_t first_n = std::min<size_t>(static_cast<size_t>(h_in), kRealRingSize - s0);
+                std::memcpy(rring + s0, real_hop_buf.data(), first_n * sizeof(float));
+                if (first_n < static_cast<size_t>(h_in)) {
+                    std::memcpy(rring, real_hop_buf.data() + first_n, (static_cast<size_t>(h_in) - first_n) * sizeof(float));
+                }
+                g_fpga.real_write_pos.store(wp + static_cast<uint64_t>(h_in), std::memory_order_release);
             }
-            g_fpga.iq_write_pos.store(wp + static_cast<uint64_t>(h_in), std::memory_order_release);
-        }
 
-        // 2. Overlap-Save Forward FFT for RX channels
-        for (int i = 0; i < h_in; i++) {
-            ddc.in_buf[i][0] = overlap[i].real();
-            ddc.in_buf[i][1] = overlap[i].imag();
+            // 2. Overlap-Save Real-to-Complex Forward FFT for all RX channels (0 .. Fs/2)
+            std::memcpy(ddc.real_in_buf, real_overlap.data(), static_cast<size_t>(h_in) * sizeof(float));
+            std::memcpy(ddc.real_in_buf + h_in, real_hop_buf.data(), static_cast<size_t>(h_in) * sizeof(float));
+            std::memcpy(real_overlap.data(), real_hop_buf.data(), static_cast<size_t>(h_in) * sizeof(float));
+            fftwf_execute(ddc.fwd_plan);
+        } else {
+            // 1. Push hop_buf into time-domain IQ ring buffer (source for ALL waterfall zooms)
+            {
+                uint64_t wp = g_fpga.iq_write_pos.load(std::memory_order_relaxed);
+                for (int i = 0; i < h_in; i++) {
+                    g_fpga.iq_ring[(wp + static_cast<uint64_t>(i)) & kIqRingMask] = hop_buf[i];
+                }
+                g_fpga.iq_write_pos.store(wp + static_cast<uint64_t>(h_in), std::memory_order_release);
+            }
+
+            // 2. Overlap-Save Forward FFT for RX channels
+            for (int i = 0; i < h_in; i++) {
+                ddc.in_buf[i][0] = overlap[i].real();
+                ddc.in_buf[i][1] = overlap[i].imag();
+            }
+            for (int i = 0; i < h_in; i++) {
+                ddc.in_buf[h_in + i][0] = hop_buf[i].real();
+                ddc.in_buf[h_in + i][1] = hop_buf[i].imag();
+                overlap[i] = hop_buf[i];
+            }
+            fftwf_execute(ddc.fwd_plan);
         }
-        for (int i = 0; i < h_in; i++) {
-            ddc.in_buf[h_in + i][0] = hop_buf[i].real();
-            ddc.in_buf[h_in + i][1] = hop_buf[i].imag();
-            overlap[i] = hop_buf[i];
-        }
-        fftwf_execute(ddc.fwd_plan);
 
         // 3. Channelize all RX channels from shared FFT
         const int stride = 2 * rx_chans;
@@ -770,22 +865,46 @@ void dsp_worker_loop()
         for (int ch = 0; ch < n_ch; ch++) {
             if (!rx_channels[ch].busy) continue;
             const double f_tune = g_fpga.rx_freq_hz[ch].load(std::memory_order_relaxed);
-            const double df_tune = f_tune - cur_cf;
-            if (std::abs(df_tune) > half_bw) continue;
+            if (cur_is_real) {
+                if (f_tune < 0.0 || f_tune > half_bw) continue;
+            } else {
+                if (std::abs(f_tune - cur_cf) > half_bw) continue;
+            }
 
+            const double df_tune = cur_is_real ? f_tune : (f_tune - cur_cf);
             const int64_t k0 = static_cast<int64_t>(std::llround(df_tune / df_bin));
             const double f_rem = df_tune - static_cast<double>(k0) * df_bin;
 
-            for (int m = 0; m < n_out; m++) {
-                const int signed_m = (m <= n_out / 2) ? m : (m - n_out);
-                int64_t sb = (k0 + signed_m) % n_in;
-                if (sb < 0) sb += n_in;
-                const float sr_v = ddc.spec_buf[sb][0];
-                const float si_v = ddc.spec_buf[sb][1];
-                const float hr = ddc.h_lp[m].real();
-                const float hi = ddc.h_lp[m].imag();
-                ddc.ch_spec[m][0] = sr_v * hr - si_v * hi;
-                ddc.ch_spec[m][1] = sr_v * hi + si_v * hr;
+            if (cur_is_real) {
+                const int64_t half_in = n_in / 2;
+                for (int m = 0; m < n_out; m++) {
+                    const int signed_m = (m <= n_out / 2) ? m : (m - n_out);
+                    int64_t sb = k0 + signed_m;
+                    float sr_v = 0.0f, si_v = 0.0f;
+                    if (sb >= 0 && sb <= half_in) {
+                        sr_v = ddc.spec_buf[sb][0];
+                        si_v = ddc.spec_buf[sb][1];
+                    } else if (sb < 0 && -sb <= half_in) {
+                        sr_v = ddc.spec_buf[-sb][0];
+                        si_v = -ddc.spec_buf[-sb][1];
+                    }
+                    const float hr = ddc.h_lp[m].real();
+                    const float hi = ddc.h_lp[m].imag();
+                    ddc.ch_spec[m][0] = sr_v * hr - si_v * hi;
+                    ddc.ch_spec[m][1] = sr_v * hi + si_v * hr;
+                }
+            } else {
+                for (int m = 0; m < n_out; m++) {
+                    const int signed_m = (m <= n_out / 2) ? m : (m - n_out);
+                    int64_t sb = (k0 + signed_m) % n_in;
+                    if (sb < 0) sb += n_in;
+                    const float sr_v = ddc.spec_buf[sb][0];
+                    const float si_v = ddc.spec_buf[sb][1];
+                    const float hr = ddc.h_lp[m].real();
+                    const float hi = ddc.h_lp[m].imag();
+                    ddc.ch_spec[m][0] = sr_v * hr - si_v * hi;
+                    ddc.ch_spec[m][1] = sr_v * hi + si_v * hr;
+                }
             }
 
             fftwf_execute(ddc.inv_plan);
@@ -862,9 +981,10 @@ void dsp_worker_loop()
             const double ratio = actual_sr / cur_sr;
             const double cpu_pct = (static_cast<double>(stat_dsp_ns) * 1e-9 / dt_s) * 100.0;
             const double buf_ms = (snd_rate > 0) ? (1000.0 * static_cast<double>(fifo_level) / snd_rate) : 0.0;
-#ifdef _WIN32
             static uint64_t prev_usb_gaps = 0;
-            const uint64_t cur_usb_gaps = (mode == SRC_SDRPLAY) ? sdrplay_bridge_usb_gaps() : 0;
+            const uint64_t cur_usb_gaps = (mode == SRC_SDRPLAY) ? sdrplay_bridge_usb_gaps()
+                                        : ((mode == SRC_RX888) ? rx888_bridge_drops()
+                                        : ((mode == SRC_RTLSDR) ? rtlsdr_bridge_drops() : 0));
             const uint64_t d_gaps = cur_usb_gaps - prev_usb_gaps;
             prev_usb_gaps = cur_usb_gaps;
             const uint64_t pyr_ns = g_fpga.wf_pyr.stat_fft_ns.exchange(0, std::memory_order_relaxed);
@@ -878,34 +998,17 @@ void dsp_worker_loop()
                 }
             }
             if (zpos == 0) snprintf(zbuf, sizeof(zbuf), "-");
+            const char* src_label = (mode == SRC_SDRPLAY) ? "SDRplay"
+                                  : ((mode == SRC_RX888) ? "RX-888 MkII"
+                                  : ((mode == SRC_RTLSDR) ? "RTL-SDR" : "TCP"));
             printf("soft-fpga: %s actual=%.0f sps (SR=%.0f, %.2fx) | dsp=%.1f%% | wf_pyr=%.1f%%(z:%s) | rx_buf=%.0f ms | drops=%llu | usb_fill=%llu%s\n",
-                   (mode == SRC_SDRPLAY) ? "SDRplay" : "TCP",
+                   src_label,
                    actual_sr, cur_sr, ratio, cpu_pct, pyr_cpu, zbuf,
                    buf_ms,
                    static_cast<unsigned long long>(stat_overruns),
                    static_cast<unsigned long long>(d_gaps),
                    (ratio < 0.95) ? "  <-- TOO SLOW"
                    : (ratio > 1.05 ? "  <-- TOO FAST" : ""));
-#else
-            const uint64_t pyr_ns = g_fpga.wf_pyr.stat_fft_ns.exchange(0, std::memory_order_relaxed);
-            const double pyr_cpu = (static_cast<double>(pyr_ns) * 1e-9 / dt_s) * 100.0;
-            const uint32_t pyr_mask = g_fpga.wf_pyr.stat_active_mask.load(std::memory_order_relaxed);
-            char zbuf[32];
-            int zpos = 0;
-            for (int z = 0; z < kWfPyrLevels; z++) {
-                if (pyr_mask & (1u << z)) {
-                    zpos += snprintf(zbuf + zpos, sizeof(zbuf) - zpos, "%s%d", zpos ? "," : "", z);
-                }
-            }
-            if (zpos == 0) snprintf(zbuf, sizeof(zbuf), "-");
-            printf("soft-fpga: %s actual=%.0f sps (SR=%.0f, %.2fx) | dsp=%.1f%% | wf_pyr=%.1f%%(z:%s) | rx_buf=%.0f ms | drops=%llu%s\n",
-                   (mode == SRC_SDRPLAY) ? "SDRplay" : "TCP",
-                   actual_sr, cur_sr, ratio, cpu_pct, pyr_cpu, zbuf,
-                   buf_ms,
-                   static_cast<unsigned long long>(stat_overruns),
-                   (ratio < 0.95) ? "  <-- TOO SLOW"
-                   : (ratio > 1.05 ? "  <-- TOO FAST" : ""));
-#endif
             fflush(stdout);
             stat_t0_ns = dsp_t1;
             stat_in_samples = 0;
@@ -1316,18 +1419,21 @@ int wf_nearest_5smooth(double target_n, int min_n, int max_n)
     return best_n;
 }
 
-int wf_pyr_target_n_for_zoom(double sr_hz, double df_wf_hz, int& out_slot, int zoom)
+int wf_pyr_target_n_for_zoom(double sr_hz, double df_wf_hz, int& out_slot, int zoom, bool is_real)
 {
     const int min_n = (sr_hz >= 1000000.0) ? 8192 : 1024;
-    const int max_n = 2800000; // covers up to z13 @ 10 MSPS (2,764,800) cleanly inside 8M iq_ring
+    const int max_n = is_real ? 9000000 : 2800000;
     const double ideal_n = sr_hz / std::max<double>(0.1, df_wf_hz);
 
     if (ideal_n > static_cast<double>(max_n) * 1.05) {
+        if (is_real) {
+            out_slot = std::max(1, std::min(kWfPyrLevels - 1, zoom));
+            return wf_nearest_5smooth(max_n, min_n, max_n);
+        }
         out_slot = -1;
         return 0; // ultra-deep zoom (e.g. z14 @ 10 MSPS) -> per-user DDC fallback
     }
     if (ideal_n <= static_cast<double>(min_n) * 1.15) {
-        // Wide zooms (z0..z4 @ 10 MSPS) share a single ultra-fast slot 0 FFT (0.03 ms!)
         out_slot = 0;
         return min_n;
     }
@@ -1346,34 +1452,38 @@ void wf_pyr_destroy_level(WfPyramidLevel& lv)
     std::lock_guard<std::mutex> lk(g_fpga.fftw_mtx);
     if (lv.plan) { fftwf_destroy_plan(lv.plan); lv.plan = nullptr; }
     if (lv.in_buf) { fftwf_free(lv.in_buf); lv.in_buf = nullptr; }
+    if (lv.r_in_buf) { fftwf_free(lv.r_in_buf); lv.r_in_buf = nullptr; }
     if (lv.out_buf) { fftwf_free(lv.out_buf); lv.out_buf = nullptr; }
     lv.bh_win.clear();
     lv.n_fft = 0;
+    lv.is_real = false;
     lv.last_wp = 0;
     lv.active_n_fft.store(0, std::memory_order_relaxed);
 }
 
-void wf_pyr_ensure_level(WfPyramidLevel& lv, int lv_idx, int n_fft)
+void wf_pyr_ensure_level(WfPyramidLevel& lv, int lv_idx, int n_fft, bool is_real)
 {
-    if (lv.n_fft == n_fft && lv.plan != nullptr) return;
+    if (lv.n_fft == n_fft && lv.is_real == is_real && lv.plan != nullptr) return;
     wf_pyr_destroy_level(lv);
 
     {
         std::lock_guard<std::mutex> lk(g_fpga.fftw_mtx);
-        lv.in_buf = fftwf_alloc_complex(n_fft);
-        lv.out_buf = fftwf_alloc_complex(n_fft);
         int nthr = 1;
         if (n_fft >= 1000000) nthr = g_fpga.cfg.wf_fft_threads;
         else if (n_fft >= 400000) nthr = std::min(2, g_fpga.cfg.wf_fft_threads);
         if (nthr > 1) fftwf_plan_with_nthreads(nthr);
-        lv.plan = fftwf_plan_dft_1d(n_fft, lv.in_buf, lv.out_buf, FFTW_FORWARD, FFTW_ESTIMATE);
+        if (is_real) {
+            lv.r_in_buf = fftwf_alloc_real(n_fft);
+            lv.out_buf = fftwf_alloc_complex(n_fft / 2 + 1);
+            lv.plan = fftwf_plan_dft_r2c_1d(n_fft, lv.r_in_buf, lv.out_buf, FFTW_ESTIMATE);
+        } else {
+            lv.in_buf = fftwf_alloc_complex(n_fft);
+            lv.out_buf = fftwf_alloc_complex(n_fft);
+            lv.plan = fftwf_plan_dft_1d(n_fft, lv.in_buf, lv.out_buf, FFTW_FORWARD, FFTW_ESTIMATE);
+        }
         if (nthr > 1) fftwf_plan_with_nthreads(1);
     }
 
-    // Window mode:
-    //   3=blackman-harris (default, -92 dB sidelobes, matches KiwiSDR Blackman-Harris)
-    //   2=blackman (-58 dB sidelobes, slightly narrower main lobe)
-    //   1=hanning (-31.5 dB sidelobes)
     int wmode = g_fpga.cfg.wf_win_mode;
     if (wmode == 0) wmode = 3;
 
@@ -1401,18 +1511,22 @@ void wf_pyr_ensure_level(WfPyramidLevel& lv, int lv_idx, int n_fft)
         }
     }
 
+    const int n_bins = is_real ? (n_fft >> 1) : n_fft;
     for (int s = 0; s < 3; s++) {
         auto f = std::make_shared<WfPyramidFrame>();
         f->n_fft = n_fft;
-        f->pwr.resize(n_fft, 0.0f);
+        f->n_bins = n_bins;
+        f->is_real = is_real;
+        f->pwr.resize(n_bins, 0.0f);
         if (lv_idx == 0) {
-            f->mip16_max.resize(n_fft >> 4, 0.0f);
-            f->mip16_avg.resize(n_fft >> 4, 0.0f);
+            f->mip16_max.resize(n_bins >> 4, 0.0f);
+            f->mip16_avg.resize(n_bins >> 4, 0.0f);
         }
         lv.pool[s] = std::move(f);
     }
     lv.pool_idx = 0;
     lv.n_fft = n_fft;
+    lv.is_real = is_real;
     lv.last_wp = 0;
     lv.active_n_fft.store(n_fft, std::memory_order_relaxed);
 }
@@ -1420,29 +1534,45 @@ void wf_pyr_ensure_level(WfPyramidLevel& lv, int lv_idx, int n_fft)
 void wf_pyr_compute_level(WfPyramidLevel& lv, int lv_idx, double sr, double cf, uint64_t wp, uint64_t now_ns)
 {
     const int N = lv.n_fft;
+    const bool is_real = lv.is_real;
     if (N <= 0 || !lv.plan || wp < static_cast<uint64_t>(N)) return;
 
-    const uint64_t start = wp - static_cast<uint64_t>(N);
-    const size_t s0 = static_cast<size_t>(start & kIqRingMask);
-    const size_t first_n = std::min<size_t>(static_cast<size_t>(N), kIqRingSize - s0);
-    const std::complex<float>* ring = g_fpga.iq_ring.data();
     const float* win = lv.bh_win.data();
-    fftwf_complex* in = lv.in_buf;
-
-    for (size_t i = 0; i < first_n; i++) {
-        const float wv = win[i];
-        in[i][0] = ring[s0 + i].real() * wv;
-        in[i][1] = ring[s0 + i].imag() * wv;
-    }
-    for (size_t i = first_n; i < static_cast<size_t>(N); i++) {
-        const float wv = win[i];
-        in[i][0] = ring[i - first_n].real() * wv;
-        in[i][1] = ring[i - first_n].imag() * wv;
+    if (is_real) {
+        if (g_fpga.real_ring.size() < kRealRingSize) return;
+        const uint64_t start = wp - static_cast<uint64_t>(N);
+        const size_t s0 = static_cast<size_t>(start & kRealRingMask);
+        const size_t first_n = std::min<size_t>(static_cast<size_t>(N), kRealRingSize - s0);
+        const float* ring = g_fpga.real_ring.data();
+        float* rin = lv.r_in_buf;
+        for (size_t i = 0; i < first_n; i++) {
+            rin[i] = ring[s0 + i] * win[i];
+        }
+        for (size_t i = first_n; i < static_cast<size_t>(N); i++) {
+            rin[i] = ring[i - first_n] * win[i];
+        }
+    } else {
+        const uint64_t start = wp - static_cast<uint64_t>(N);
+        const size_t s0 = static_cast<size_t>(start & kIqRingMask);
+        const size_t first_n = std::min<size_t>(static_cast<size_t>(N), kIqRingSize - s0);
+        const std::complex<float>* ring = g_fpga.iq_ring.data();
+        fftwf_complex* in = lv.in_buf;
+        for (size_t i = 0; i < first_n; i++) {
+            const float wv = win[i];
+            in[i][0] = ring[s0 + i].real() * wv;
+            in[i][1] = ring[s0 + i].imag() * wv;
+        }
+        for (size_t i = first_n; i < static_cast<size_t>(N); i++) {
+            const float wv = win[i];
+            in[i][0] = ring[i - first_n].real() * wv;
+            in[i][1] = ring[i - first_n].imag() * wv;
+        }
     }
 
     fftwf_execute(lv.plan);
 
-    // Pick a reusable slot from the 3-frame pool that no reader currently holds
+    const int n_bins = is_real ? (N >> 1) : N;
+
     std::shared_ptr<WfPyramidFrame> frame;
     for (int tries = 0; tries < 3; tries++) {
         int idx = (lv.pool_idx + tries) % 3;
@@ -1455,35 +1585,42 @@ void wf_pyr_compute_level(WfPyramidLevel& lv, int lv_idx, double sr, double cf, 
     if (!frame) {
         frame = std::make_shared<WfPyramidFrame>();
         frame->n_fft = N;
-        frame->pwr.resize(N);
+        frame->n_bins = n_bins;
+        frame->is_real = is_real;
+        frame->pwr.resize(n_bins);
         if (lv_idx == 0) {
-            frame->mip16_max.resize(N >> 4);
-            frame->mip16_avg.resize(N >> 4);
+            frame->mip16_max.resize(n_bins >> 4);
+            frame->mip16_avg.resize(n_bins >> 4);
         }
     }
 
-    // Calibrate identically to rx_waterfall's 8192-pt Blackman-Harris FFT:
-    // unit tone A=1.0 -> mag = 717.5 (2000 * 0.35875) across ALL levels (0.00 dB match to PYR=0 BH).
-    const float inv_n = (2000.0f * (0.35875f / lv.win_cg)) / static_cast<float>(N);
+    const float inv_n = ((is_real ? 4000.0f : 2000.0f) * (0.35875f / lv.win_cg)) / static_cast<float>(N);
     const float pwr_scale = inv_n * inv_n;
 
-    // Write fftshifted power: [0 .. half-1] = negative freqs (-sr/2 .. -df), [half .. N-1] = positive freqs
-    const int half = N >> 1;
     const fftwf_complex* out = lv.out_buf;
     float* dst = frame->pwr.data();
-    for (int i = 0; i < half; i++) {
-        const float r = out[half + i][0];
-        const float im = out[half + i][1];
-        dst[i] = (r * r + im * im) * pwr_scale;
-    }
-    for (int i = 0; i < half; i++) {
-        const float r = out[i][0];
-        const float im = out[i][1];
-        dst[half + i] = (r * r + im * im) * pwr_scale;
+    if (is_real) {
+        for (int i = 0; i < n_bins; i++) {
+            const float r = out[i][0];
+            const float im = out[i][1];
+            dst[i] = (r * r + im * im) * pwr_scale;
+        }
+    } else {
+        const int half = N >> 1;
+        for (int i = 0; i < half; i++) {
+            const float r = out[half + i][0];
+            const float im = out[half + i][1];
+            dst[i] = (r * r + im * im) * pwr_scale;
+        }
+        for (int i = 0; i < half; i++) {
+            const float r = out[i][0];
+            const float im = out[i][1];
+            dst[half + i] = (r * r + im * im) * pwr_scale;
+        }
     }
 
     if (lv_idx == 0 && !frame->mip16_max.empty()) {
-        const int mip_n = N >> 4;
+        const int mip_n = n_bins >> 4;
         float* mmax = frame->mip16_max.data();
         float* mavg = frame->mip16_avg.data();
         for (int m = 0; m < mip_n; m++) {
@@ -1501,6 +1638,8 @@ void wf_pyr_compute_level(WfPyramidLevel& lv, int lv_idx, double sr, double cf, 
     }
 
     frame->n_fft = N;
+    frame->n_bins = n_bins;
+    frame->is_real = is_real;
     frame->sr = sr;
     frame->cf = cf;
     frame->wp = wp;
@@ -1516,13 +1655,16 @@ void wf_pyr_compute_level(WfPyramidLevel& lv, int lv_idx, double sr, double cf, 
 
 void wf_pyramid_worker_loop()
 {
-    constexpr uint64_t kIdleTimeoutNs = 1500000000ULL; // stop computing a level after 1.5s of no readers
+    constexpr uint64_t kIdleTimeoutNs = 1500000000ULL;
 
     while (g_fpga.running.load()) {
         const uint64_t t_loop0 = monotonic_ns();
+        const bool is_real = g_fpga.active_is_real.load(std::memory_order_relaxed);
         const double sr = g_fpga.active_sr.load(std::memory_order_relaxed);
         const double cf = g_fpga.active_cf.load(std::memory_order_relaxed);
-        const uint64_t wp = g_fpga.iq_write_pos.load(std::memory_order_acquire);
+        const uint64_t wp = is_real
+                          ? g_fpga.real_write_pos.load(std::memory_order_acquire)
+                          : g_fpga.iq_write_pos.load(std::memory_order_acquire);
 
         uint32_t active_mask = 0;
         bool did_work = false;
@@ -1538,10 +1680,10 @@ void wf_pyramid_worker_loop()
 
                 const int target_n = lv.req_n_fft.load(std::memory_order_relaxed);
                 if (target_n < 1024 || wp < static_cast<uint64_t>(target_n)) continue;
-                if (lv.n_fft == target_n && lv.last_wp == wp) continue;
+                if (lv.n_fft == target_n && lv.is_real == is_real && lv.last_wp == wp) continue;
 
                 const uint64_t ft0 = monotonic_ns();
-                wf_pyr_ensure_level(lv, lv_idx, target_n);
+                wf_pyr_ensure_level(lv, lv_idx, target_n, is_real);
                 wf_pyr_compute_level(lv, lv_idx, sr, cf, wp, ft0);
                 const uint64_t ft1 = monotonic_ns();
                 g_fpga.wf_pyr.stat_fft_ns.fetch_add(ft1 - ft0, std::memory_order_relaxed);
@@ -1582,11 +1724,7 @@ void peri_init()
     g_fpga.cfg.dc_block = (env_int("SOFT_IQ_DCBLOCK", 1) != 0);
     const double gain_db = env_double("SOFT_IQ_GAIN_DB", 0.0);
     g_fpga.cfg.gain_lin = static_cast<float>(std::pow(10.0, gain_db / 20.0));
-#ifdef _WIN32
     constexpr int kDefChans = 128;
-#else
-    constexpr int kDefChans = 4;
-#endif
     g_fpga.cfg.num_rx = std::max(1, std::min(kMaxSoftRx, env_int("SOFT_IQ_RX_CHANS", kDefChans)));
     g_fpga.cfg.num_wf = std::max(1, std::min(MAX_WF_CHANS, env_int("SOFT_IQ_WF_CHANS", kDefChans)));
     g_fpga.cfg.prebuf_ms = std::max(20, std::min(250, env_int("SOFT_IQ_PREBUF_MS", 80)));
@@ -1619,9 +1757,9 @@ void peri_init()
 
     g_fpga.running.store(true);
 
-#ifdef _WIN32
     const char* src_env = getenv("SOFT_IQ_SRC");
-    bool try_sdrplay = (!src_env || !src_env[0] || _stricmp(src_env, "auto") == 0 || _stricmp(src_env, "sdrplay") == 0);
+    const bool src_auto = (!src_env || !src_env[0] || strcasecmp(src_env, "auto") == 0);
+    const bool try_sdrplay = (src_auto || strcasecmp(src_env, "sdrplay") == 0);
     if (try_sdrplay) {
         SdrplayConfig sp{};
         const char* sr_env = getenv("SOFT_IQ_SR");
@@ -1637,7 +1775,7 @@ void peri_init()
         sp.rf_notch = (env_int("SDRPLAY_NOTCH", 0) != 0);
         sp.dab_notch = (env_int("SDRPLAY_DAB_NOTCH", 0) != 0);
         const char* usb_env = getenv("SDRPLAY_USB");
-        sp.use_bulk = (!usb_env || !usb_env[0] || _stricmp(usb_env, "isoch") != 0);
+        sp.use_bulk = (!usb_env || !usb_env[0] || strcasecmp(usb_env, "isoch") != 0);
         sp.gain_lin = g_fpga.cfg.gain_lin;
         sp.antenna = getenv("SDRPLAY_ANT");
         sp.serial = getenv("SDRPLAY_SERIAL");
@@ -1648,7 +1786,59 @@ void peri_init()
             g_fpga.sdrplay_sr.store(actual_sr);
         }
     }
-#endif
+
+    const bool try_rx888 = (!g_fpga.sdrplay_enabled.load()) &&
+                           (src_auto || strcasecmp(src_env, "rx888") == 0 || strcasecmp(src_env, "rx888mk2") == 0);
+    if (try_rx888) {
+        Rx888Config r8{};
+        r8.req_sr_hz = env_double("RX888_SR", 64000000.0);
+        r8.att_db = static_cast<float>(env_double("RX888_ATT", 0.0));
+        r8.vga_gain_db = static_cast<float>(env_double("RX888_GAIN", 10.0));
+        r8.pga = (env_int("RX888_PGA", 1) != 0);
+        r8.dither = (env_int("RX888_DITHER", 1) != 0);
+        r8.randomizer = (env_int("RX888_RAND", 1) != 0);
+        r8.bias_hf = (env_int("RX888_BIAS_HF", 0) != 0);
+        r8.gain_lin = g_fpga.cfg.gain_lin;
+        r8.firmware = getenv("RX888_FIRMWARE");
+        r8.serial = getenv("RX888_SERIAL");
+
+        double actual_sr = r8.req_sr_hz;
+        if (rx888_bridge_start(r8, &actual_sr)) {
+            g_fpga.real_ring.assign(kRealRingSize, 0.0f);
+            g_fpga.real_write_pos.store(0);
+            g_fpga.rx888_enabled.store(true);
+            g_fpga.rx888_sr.store(actual_sr);
+        }
+    }
+
+    const bool try_rtlsdr = (!g_fpga.sdrplay_enabled.load() && !g_fpga.rx888_enabled.load()) &&
+                            (src_auto || strcasecmp(src_env, "rtlsdr") == 0 || strcasecmp(src_env, "rtl") == 0);
+    if (try_rtlsdr) {
+        RtlsdrConfig rtl{};
+        const char* sr_env = getenv("SOFT_IQ_SR");
+        rtl.req_sr_hz = (sr_env && sr_env[0]) ? g_fpga.cfg.ext_sr : 2400000.0;
+        rtl.cf_hz = g_fpga.cfg.ext_cf;
+        rtl.dev_index = env_int("RTLSDR_INDEX", 0);
+        rtl.ppm = env_int("RTLSDR_PPM", 0);
+        const char* g_env = getenv("RTLSDR_GAIN");
+        if (!g_env || !g_env[0] || strcasecmp(g_env, "auto") == 0) {
+            rtl.auto_gain = true;
+        } else {
+            rtl.auto_gain = false;
+            rtl.gain_db = env_double("RTLSDR_GAIN", 29.7);
+        }
+        rtl.rtl_agc = (env_int("RTLSDR_AGC", 0) != 0);
+        rtl.direct_sampling = std::max(0, std::min(2, env_int("RTLSDR_DIRECT", 0)));
+        rtl.bias_t = (env_int("RTLSDR_BIAST", 0) != 0);
+        rtl.gain_lin = g_fpga.cfg.gain_lin;
+        rtl.serial = getenv("RTLSDR_SERIAL");
+
+        double actual_sr = rtl.req_sr_hz;
+        if (rtlsdr_bridge_start(rtl, &actual_sr)) {
+            g_fpga.rtlsdr_enabled.store(true);
+            g_fpga.rtlsdr_sr.store(actual_sr);
+        }
+    }
 
     g_fpga.tcp_thread = std::thread(tcp_accept_loop);
     g_fpga.dsp_thread = std::thread(dsp_worker_loop);
@@ -1671,9 +1861,9 @@ void peri_free()
     g_fpga.rx_cv.notify_all();
     g_fpga.wf_pyr.wake_cv.notify_all();
     g_fpga.wf_pyr.ready_cv.notify_all();
-#ifdef _WIN32
     sdrplay_bridge_stop();
-#endif
+    rx888_bridge_stop();
+    rtlsdr_bridge_stop();
 
     soft_sock_t lfd = g_fpga.listen_fd.exchange(kInvalidSock);
     if (soft_sock_is_valid(lfd)) { shutdown(lfd, SHUT_RDWR); soft_close_sock(lfd); }
@@ -1697,11 +1887,9 @@ void peri_free()
 
 void rf_enable_airband(bool enabled) { (void) enabled; }
 void rf_attn_set(float attn_dB) {
-#ifdef _WIN32
     sdrplay_bridge_set_attn(attn_dB);
-#else
-    (void) attn_dB;
-#endif
+    rx888_bridge_set_attn(attn_dB);
+    rtlsdr_bridge_set_attn(attn_dB);
 }
 void sd_enable(bool write) { (void) write; }
 void clock_correction(float freq_error) { (void) freq_error; }
@@ -1792,11 +1980,7 @@ int fpga_set_led(bool enabled) { (void) enabled; return 0; }
 
 uint32_t fpga_signature()
 {
-#ifdef _WIN32
     constexpr int kDefChans = 128;
-#else
-    constexpr int kDefChans = 4;
-#endif
     if (!g_fpga.initialized.load()) {
         int nrx = std::max(1, std::min(kMaxSoftRx, env_int("SOFT_IQ_RX_CHANS", kDefChans)));
         int nwf = std::max(1, std::min(MAX_WF_CHANS, env_int("SOFT_IQ_WF_CHANS", kDefChans)));
@@ -1898,6 +2082,7 @@ bool fpga_read_wf_pwr(int rx_chan, int zoom, int decim, uint64_t i_offset,
         return false;
     }
 
+    const bool is_real = g_fpga.active_is_real.load(std::memory_order_relaxed);
     const double fs_in = g_fpga.active_sr.load(std::memory_order_relaxed);
     if (fs_in <= 1000.0 || adc_clock_hz <= 1000.0) return false;
 
@@ -1905,12 +2090,13 @@ bool fpga_read_wf_pwr(int rx_chan, int zoom, int decim, uint64_t i_offset,
     const double fs_wf = adc_clock_hz / static_cast<double>(R);
     const double df_wf = fs_wf / 8192.0;
 
-    // Dedicated exact-resolution shared FFT for THIS zoom level (1:1 RBW and time window!).
     int chosen_lv = -1;
-    const int target_n = wf_pyr_target_n_for_zoom(fs_in, df_wf, chosen_lv, zoom);
+    const int target_n = wf_pyr_target_n_for_zoom(fs_in, df_wf, chosen_lv, zoom, is_real);
     if (chosen_lv < 0 || target_n <= 0) return false;
 
-    const uint64_t wp_now = g_fpga.iq_write_pos.load(std::memory_order_acquire);
+    const uint64_t wp_now = is_real
+                          ? g_fpga.real_write_pos.load(std::memory_order_acquire)
+                          : g_fpga.iq_write_pos.load(std::memory_order_acquire);
     if (wp_now < static_cast<uint64_t>(target_n)) return false;
 
     const uint64_t now_ns = monotonic_ns();
@@ -1918,7 +2104,6 @@ bool fpga_read_wf_pwr(int rx_chan, int zoom, int decim, uint64_t i_offset,
     lv.req_n_fft.store(target_n, std::memory_order_relaxed);
     lv.last_used_ns.store(now_ns, std::memory_order_relaxed);
 
-    // Track highest active reader FPS so pyramid worker paces itself automatically
     const int clamped_fps = std::max(5, std::min(60, req_fps));
     const uint64_t prev_fps_ts = g_fpga.wf_pyr.max_req_fps_ts_ns.load(std::memory_order_relaxed);
     const int prev_fps = g_fpga.wf_pyr.max_req_fps.load(std::memory_order_relaxed);
@@ -1933,7 +2118,8 @@ bool fpga_read_wf_pwr(int rx_chan, int zoom, int decim, uint64_t i_offset,
     };
 
     std::shared_ptr<const WfPyramidFrame> frame = grab_frame();
-    const bool stale = (!frame || frame->n_fft != target_n || std::abs(frame->sr - fs_in) > 1.0
+    const bool stale = (!frame || frame->n_fft != target_n || frame->is_real != is_real
+                        || std::abs(frame->sr - fs_in) > 1.0
                         || (now_ns > frame->ts_ns && (now_ns - frame->ts_ns) > 300000000ULL));
     if (stale) {
         g_fpga.wf_pyr.wake_cv.notify_one();
@@ -1941,11 +2127,12 @@ bool fpga_read_wf_pwr(int rx_chan, int zoom, int decim, uint64_t i_offset,
         g_fpga.wf_pyr.ready_cv.wait_for(lk, std::chrono::milliseconds(40), [&]() -> bool {
             if (!g_fpga.running.load()) return true;
             auto f = grab_frame();
-            return static_cast<bool>(f && f->n_fft == target_n && std::abs(f->sr - fs_in) <= 1.0
+            return static_cast<bool>(f && f->n_fft == target_n && f->is_real == is_real
+                && std::abs(f->sr - fs_in) <= 1.0
                 && (monotonic_ns() - f->ts_ns) <= 300000000ULL);
         });
         frame = grab_frame();
-        if (!frame || frame->n_fft != target_n || std::abs(frame->sr - fs_in) > 1.0) {
+        if (!frame || frame->n_fft != target_n || frame->is_real != is_real || std::abs(frame->sr - fs_in) > 1.0) {
             return false;
         }
     }
@@ -1953,25 +2140,28 @@ bool fpga_read_wf_pwr(int rx_chan, int zoom, int decim, uint64_t i_offset,
     const double f_off = (static_cast<double>(i_offset) / kPow2_48) * adc_clock_hz;
 
     const int N = frame->n_fft;
+    const int n_pwr_bins = frame->n_bins;
     const double df_in = frame->sr / static_cast<double>(N);
     const double inv_df_in = 1.0 / df_in;
-    const double half_n = 0.5 * static_cast<double>(N);
-    const double cf_in = frame->cf;
+    const double bin_offset = frame->is_real ? 0.0 : (0.5 * static_cast<double>(N));
+    const double cf_in = frame->is_real ? 0.0 : frame->cf;
     const double bins_per_out = df_wf * inv_df_in;
 
-    // Valid SDR passband (cf +/- 0.485 * sr): out-of-band returns 0.0 so autoscale ignores it cleanly
-    const int b_valid_lo = std::max(0, static_cast<int>(std::ceil(0.015 * static_cast<double>(N))));
-    const int b_valid_hi = std::min(N - 1, static_cast<int>(std::floor(0.985 * static_cast<double>(N))));
+    const int b_valid_lo = frame->is_real
+                         ? 1
+                         : std::max(0, static_cast<int>(std::ceil(0.015 * static_cast<double>(N))));
+    const int b_valid_hi = frame->is_real
+                         ? std::min(n_pwr_bins - 1, static_cast<int>(std::floor(0.485 * static_cast<double>(N))))
+                         : std::min(n_pwr_bins - 1, static_cast<int>(std::floor(0.985 * static_cast<double>(N))));
 
     const float* pwr = frame->pwr.data();
     const bool use_cma = (interp_mode == 4); // WF_CMA
     const bool use_min = (interp_mode == 1); // WF_MIN
 
     if (bins_per_out <= 1.15) {
-        // Exact 1:1 per-zoom mapping (z5..z13): nearest FFT bin (ZERO linear-power horizontal blur/bleed!)
         for (int k = 0; k < n_bins; k++) {
             const double fk = f_off + static_cast<double>(k) * df_wf;
-            const int b = static_cast<int>(std::llround((fk - cf_in) * inv_df_in + half_n));
+            const int b = static_cast<int>(std::llround((fk - cf_in) * inv_df_in + bin_offset));
             if (b < b_valid_lo || b > b_valid_hi) {
                 pwr_out[k] = 0.0f;
             } else {
@@ -1979,10 +2169,9 @@ bool fpga_read_wf_pwr(int rx_chan, int zoom, int decim, uint64_t i_offset,
             }
         }
     } else if (!use_min && bins_per_out >= 32.0 && !frame->mip16_max.empty()) {
-        // Ultra-fast wide zoom via 16x mipmap (z0..z4 -> <2 us per user!)
-        const int mip_n = N >> 4;
+        const int mip_n = n_pwr_bins >> 4;
         const double inv_df_mip = inv_df_in * (1.0 / 16.0);
-        const double half_mip = 0.5 * static_cast<double>(mip_n);
+        const double mip_offset = frame->is_real ? 0.0 : (0.5 * static_cast<double>(mip_n));
         const double half_w_mip = 0.5 * (bins_per_out * (1.0 / 16.0));
         const int m_valid_lo = std::max(0, (b_valid_lo + 15) >> 4);
         const int m_valid_hi = std::min(mip_n - 1, b_valid_hi >> 4);
@@ -1990,7 +2179,7 @@ bool fpga_read_wf_pwr(int rx_chan, int zoom, int decim, uint64_t i_offset,
 
         for (int k = 0; k < n_bins; k++) {
             const double fk = f_off + static_cast<double>(k) * df_wf;
-            const double mc = (fk - cf_in) * inv_df_mip + half_mip;
+            const double mc = (fk - cf_in) * inv_df_mip + mip_offset;
             int m0 = static_cast<int>(std::ceil(mc - half_w_mip));
             int m1 = static_cast<int>(std::floor(mc + half_w_mip));
             if (m1 < m0) m0 = m1 = static_cast<int>(std::llround(mc));
@@ -2014,11 +2203,10 @@ bool fpga_read_wf_pwr(int rx_chan, int zoom, int decim, uint64_t i_offset,
             }
         }
     } else {
-        // Direct disjoint-partition aggregation over fftshifted pyramid bins
         const double half_w = 0.5 * bins_per_out;
         for (int k = 0; k < n_bins; k++) {
             const double fk = f_off + static_cast<double>(k) * df_wf;
-            const double bc = (fk - cf_in) * inv_df_in + half_n;
+            const double bc = (fk - cf_in) * inv_df_in + bin_offset;
             int b0 = static_cast<int>(std::ceil(bc - half_w));
             int b1 = static_cast<int>(std::floor(bc + half_w));
             if (b1 < b0) b0 = b1 = static_cast<int>(std::llround(bc));
@@ -2062,7 +2250,7 @@ struct SoftSdrKeyDef {
 
 static const SoftSdrKeyDef kSoftSdrKeys[] = {
     { "WEBSDR_HARNESS_PORT",  "8073",     "Web UI port" },
-    { "SOFT_IQ_SRC",          "auto",     "auto (SDRplay -> TCP -> synth), sdrplay, tcp, synth" },
+    { "SOFT_IQ_SRC",          "auto",     "auto (SDRplay -> RX-888 MkII -> RTL-SDR -> TCP -> synth), rx888, sdrplay, rtlsdr, tcp, synth" },
     { "SOFT_IQ_CF",           "8000000",  "Center frequency (Hz)" },
     { "SOFT_IQ_SR",           "10000000", "Sample rate (Hz)" },
     { "SOFT_IQ_RX_CHANS",     "100",      "RX audio channels (1..128)" },
@@ -2085,6 +2273,22 @@ static const SoftSdrKeyDef kSoftSdrKeys[] = {
     { "SDRPLAY_BIAST",        "0",        "Bias-T LNA power (0/1)" },
     { "SDRPLAY_PPM",          "0",        "Frequency correction (ppm)" },
     { "SDRPLAY_SERIAL",       "",         "Optional SDRplay serial number" },
+    { "RX888_SR",             "64000000", "RX-888 MkII real ADC rate: 64000000 (0..32 MHz), 64800000, 32000000, 16000000" },
+    { "RX888_ATT",            "0",        "RX-888 MkII DAT-31 RF attenuator (0..31.5 dB, 0.5 dB step)" },
+    { "RX888_GAIN",           "10",       "RX-888 MkII AD8370 VGA gain (-11..34 dB)" },
+    { "RX888_PGA",            "1",        "RX-888 MkII PGA enable (0/1)" },
+    { "RX888_DITHER",         "1",        "RX-888 MkII LTC2208 dither (0/1)" },
+    { "RX888_RAND",           "1",        "RX-888 MkII LTC2208 digital randomizer (0/1)" },
+    { "RX888_BIAS_HF",        "0",        "RX-888 MkII HF Bias-T power (0/1)" },
+    { "RX888_FIRMWARE",       "SDDC_FX3.img", "RX-888 MkII FX3 firmware image path" },
+    { "RX888_SERIAL",         "",         "Optional RX-888 MkII serial number" },
+    { "RTLSDR_INDEX",         "0",        "RTL-SDR device index (0 = first)" },
+    { "RTLSDR_GAIN",          "auto",     "RTL-SDR gain: auto or dB (e.g. 29.7)" },
+    { "RTLSDR_AGC",           "0",        "RTL2832U digital AGC (0/1)" },
+    { "RTLSDR_DIRECT",        "0",        "Direct sampling: 0=Quad, 1=I-branch, 2=Q-branch (HF on V3)" },
+    { "RTLSDR_PPM",           "0",        "RTL-SDR frequency correction (ppm)" },
+    { "RTLSDR_BIAST",         "0",        "RTL-SDR Bias-T power (0/1)" },
+    { "RTLSDR_SERIAL",        "",         "Optional RTL-SDR serial number" },
     { "SOFT_IQ_PORT",         "5000",     "TCP IQ listen port (0 = disabled)" },
     { "SOFT_IQ_FMT",          "cf32",     "TCP IQ format: cf32 or cs16" },
 };
@@ -2108,12 +2312,16 @@ static std::string json_escape_str(const std::string& s) {
     return out;
 }
 
-static std::string resolve_svo_conf_path() {
-    FILE* fp = fopen("svo888.conf", "rb");
-    if (fp) {
-        fclose(fp);
-        return "svo888.conf";
-    }
+static std::string resolve_opensdr_conf_path(bool for_write) {
+    auto file_exists = [](const std::string& p) -> bool {
+        FILE* f = fopen(p.c_str(), "rb");
+        if (f) { fclose(f); return true; }
+        return false;
+    };
+
+    if (file_exists("opensdr.conf")) return "opensdr.conf";
+    if (!for_write && file_exists("svo888.conf")) return "svo888.conf";
+
 #ifdef _WIN32
     char exe_path[MAX_PATH] = {};
     DWORD len = GetModuleFileNameA(NULL, exe_path, MAX_PATH);
@@ -2121,20 +2329,37 @@ static std::string resolve_svo_conf_path() {
         std::string dir(exe_path, len);
         size_t slash = dir.find_last_of("\\/");
         if (slash != std::string::npos) {
-            return dir.substr(0, slash + 1) + "svo888.conf";
+            std::string base = dir.substr(0, slash + 1);
+            if (file_exists(base + "opensdr.conf")) return base + "opensdr.conf";
+            if (!for_write && file_exists(base + "svo888.conf")) return base + "svo888.conf";
+            return base + "opensdr.conf";
+        }
+    }
+#else
+    char exe_path[4096] = {};
+    ssize_t len = readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1);
+    if (len > 0) {
+        exe_path[len] = '\0';
+        std::string dir(exe_path);
+        size_t slash = dir.find_last_of('/');
+        if (slash != std::string::npos) {
+            std::string base = dir.substr(0, slash + 1);
+            if (file_exists(base + "opensdr.conf")) return base + "opensdr.conf";
+            if (!for_write && file_exists(base + "svo888.conf")) return base + "svo888.conf";
+            return base + "opensdr.conf";
         }
     }
 #endif
-    return "svo888.conf";
+    return "opensdr.conf";
 }
 
-static std::map<std::string, std::string> read_svo_conf_map() {
+static std::map<std::string, std::string> read_opensdr_conf_map() {
     std::map<std::string, std::string> kv;
     for (const auto& def : kSoftSdrKeys) {
         const char* ev = getenv(def.key);
         kv[def.key] = (ev && ev[0]) ? std::string(ev) : std::string(def.def_val);
     }
-    const std::string conf_path = resolve_svo_conf_path();
+    const std::string conf_path = resolve_opensdr_conf_path(false);
     FILE* fp = fopen(conf_path.c_str(), "rb");
     if (!fp) return kv;
     char line[512];
@@ -2164,15 +2389,13 @@ static std::map<std::string, std::string> read_svo_conf_map() {
 void fpga_soft_sdr_get_json(char* buf, size_t buf_size)
 {
     if (!buf || buf_size < 16) return;
-    auto kv = read_svo_conf_map();
+    auto kv = read_opensdr_conf_map();
 
     const bool tcp_on = soft_sock_is_valid(g_fpga.client_fd.load());
-#ifdef _WIN32
     const bool sp_on = !tcp_on && sdrplay_bridge_is_active();
-#else
-    const bool sp_on = false;
-#endif
-    const char* rt_mode = tcp_on ? "TCP" : (sp_on ? "SDRplay" : "Synthetic");
+    const bool r8_on = !tcp_on && !sp_on && rx888_bridge_is_active();
+    const bool rtl_on = !tcp_on && !sp_on && !r8_on && rtlsdr_bridge_is_active();
+    const char* rt_mode = tcp_on ? "TCP" : (sp_on ? "SDRplay" : (r8_on ? "RX-888 MkII" : (rtl_on ? "RTL-SDR" : "Synthetic")));
 
     std::string out = "{";
     out += "\"runtime\":{";
@@ -2182,7 +2405,9 @@ void fpga_soft_sdr_get_json(char* buf, size_t buf_size)
     out += "\"rx_chans\":" + std::to_string(rx_chans) + ",";
     out += "\"wf_chans\":" + std::to_string(wf_chans) + ",";
     out += "\"pyr\":" + std::to_string(g_fpga.cfg.wf_pyramid ? 1 : 0) + ",";
-    out += "\"sdrplay_active\":" + std::to_string(sp_on ? 1 : 0);
+    out += "\"sdrplay_active\":" + std::to_string(sp_on ? 1 : 0) + ",";
+    out += "\"rx888_active\":" + std::to_string(r8_on ? 1 : 0) + ",";
+    out += "\"rtlsdr_active\":" + std::to_string(rtl_on ? 1 : 0);
     out += "},\"cfg\":{";
 
     bool first = true;
@@ -2203,7 +2428,7 @@ bool fpga_soft_sdr_save_kv(const char* kv_lines, char* err_buf, size_t err_size)
         return false;
     }
 
-    auto kv = read_svo_conf_map();
+    auto kv = read_opensdr_conf_map();
 
     // Parse "KEY=VAL\n..." or "KEY=VAL;..."
     std::string input(kv_lines);
@@ -2235,7 +2460,7 @@ bool fpga_soft_sdr_save_kv(const char* kv_lines, char* err_buf, size_t err_size)
         return false;
     }
 
-    const std::string conf_path = resolve_svo_conf_path();
+    const std::string conf_path = resolve_opensdr_conf_path(true);
     const std::string tmp_path = conf_path + ".tmp";
     FILE* fp = fopen(tmp_path.c_str(), "wb");
     if (!fp) {
@@ -2244,7 +2469,7 @@ bool fpga_soft_sdr_save_kv(const char* kv_lines, char* err_buf, size_t err_size)
     }
 
     fprintf(fp, "# ============================================================\n");
-    fprintf(fp, "#  SVO-888 Native Windows Server — Configuration\n");
+    fprintf(fp, "#  OpenSDR Native Server — Configuration\n");
     fprintf(fp, "#  Managed via /admin (SDR tab) or manual edit.\n");
     fprintf(fp, "# ============================================================\n\n");
     for (const auto& def : kSoftSdrKeys) {
@@ -2279,3 +2504,70 @@ bool fpga_soft_sdr_save_kv(const char* kv_lines, char* err_buf, size_t err_size)
     fflush(stdout);
     return true;
 }
+
+#ifndef _WIN32
+namespace {
+
+static std::atomic<int> g_native_stopping{0};
+
+static void native_signal_handler(int sig) {
+    if (g_native_stopping.exchange(1) == 0) {
+        printf("\nOpenSDR: caught signal %d (releasing hardware)...\n", sig);
+        fflush(stdout);
+        peri_free();
+    }
+    _exit(0);
+}
+
+static void native_load_conf_file(const std::string& path) {
+    FILE* fp = fopen(path.c_str(), "rb");
+    if (!fp) return;
+    char line[512];
+    while (fgets(line, sizeof(line), fp)) {
+        std::string s(line);
+        if (s.size() >= 3 && static_cast<unsigned char>(s[0]) == 0xEF &&
+            static_cast<unsigned char>(s[1]) == 0xBB && static_cast<unsigned char>(s[2]) == 0xBF) {
+            s.erase(0, 3);
+        }
+        s = trim_ws(s);
+        if (s.empty() || s[0] == '#' || s[0] == ';') continue;
+        size_t eq = s.find('=');
+        if (eq == std::string::npos) continue;
+        std::string k = trim_ws(s.substr(0, eq));
+        std::string v = s.substr(eq + 1);
+        size_t hash = v.find('#');
+        if (hash != std::string::npos) v.resize(hash);
+        v = trim_ws(v);
+        if (!k.empty() && !v.empty()) {
+            const char* existing = getenv(k.c_str());
+            if (!existing || !existing[0]) {
+                setenv(k.c_str(), v.c_str(), 0);
+            }
+        }
+    }
+    fclose(fp);
+}
+
+} // namespace
+
+void native_init_runtime() {
+    static bool inited = false;
+    if (inited) return;
+    inited = true;
+
+    const std::string conf_path = resolve_opensdr_conf_path(false);
+    native_load_conf_file(conf_path);
+    if (conf_path != "svo888.conf") {
+        native_load_conf_file("svo888.conf");
+    }
+
+    struct sigaction sa{};
+    sa.sa_handler = native_signal_handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    sigaction(SIGINT, &sa, nullptr);
+    sigaction(SIGTERM, &sa, nullptr);
+}
+#else
+void native_init_runtime() {}
+#endif

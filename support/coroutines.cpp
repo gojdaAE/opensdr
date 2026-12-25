@@ -64,7 +64,7 @@ struct Task {
     pthread_cond_t cond;
 };
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(NATIVE_HARNESS)
 #define MAX_TASKS 512
 #else
 #define MAX_TASKS 64

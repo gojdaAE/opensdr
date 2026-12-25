@@ -1,28 +1,28 @@
 {
 "inactivity_timeout_mins":0,
-"status_msg":"Find out more information: <a href='http://www.rx-888.com' target='_blank'>www.rx-888.com</a>",
+"status_msg":"Project GitHub: <a href='https://github.com/gojdaAE/opensdr' target='_blank'>github.com/gojdaAE/opensdr</a>",
 "index_html_params":{
-	"PAGE_TITLE":"СВО-888",
+	"PAGE_TITLE":"OpenSDR",
 	"RX_PHOTO_FILE":"kiwi/pcb.jpg",
 	"RX_PHOTO_HEIGHT":"350",
-	"RX_PHOTO_TITLE":"СВО-888: Single Board Web SDR",
-	"RX_PHOTO_DESC":"First production PCB",
-	"RX_TITLE":"СВО-888: Single Board Web SDR",
-	"RX_LOC":"Tauranga, New Zealand",
-	"RX_QRA":"RF82ci",
+	"RX_PHOTO_TITLE":"OpenSDR: Multi-User WebSDR",
+	"RX_PHOTO_DESC":"SDRplay / RTL-SDR / TCP IQ",
+	"RX_TITLE":"OpenSDR: Multi-User WebSDR",
+	"RX_LOC":"Local Station",
+	"RX_QRA":"KO85",
 	"RX_ASL":"30m",
-	"RX_GMAP":"Tauranga/@-37.7039674,176.1586309,12z"
+	"RX_GMAP":""
 },
 "init":{
     "cw_offset":500
 },
-"rx_name":"0-30 MHz SDR",
-"rx_device":"СВО-888",
-"rx_location":"Tauranga, New Zealand",
-"rx_grid":"ON44",
+"rx_name":"OpenSDR Receiver",
+"rx_device":"OpenSDR",
+"rx_location":"Local Station",
+"rx_grid":"KO85",
 "rx_asl":30,
-"rx_antenna":"Mini-Whip",
-"rx_gps":"(-37.631120, 176.172210)",
-"server_url":"web888.example.com",
-"admin_email":"your_email@example.com"
+"rx_antenna":"Wideband HF/VHF",
+"rx_gps":"(55.755800, 37.617300)",
+"server_url":"opensdr.example.com",
+"admin_email":"admin@opensdr.local"
 }

@@ -159,8 +159,9 @@ static void tunnel(void* param) {
 #endif
 }
 
-// console task
-static void console_task(void* param) {
+// console task removed for stability and security
+#if 0
+static void console_task_disabled(void* param) {
     conn_t* c = (conn_t*)param;
 
 #ifdef _WIN32
@@ -299,6 +300,7 @@ static void console_task(void* param) {
 #undef NBUF
 #endif
 }
+#endif // console_task removed
 
 bool DUC_enable_start, rev_enable_start;
 
@@ -1132,83 +1134,10 @@ void c2s_admin(void* param) {
 
 
             ////////////////////////////////
-            // console
+            // console (removed)
             ////////////////////////////////
 
-            buf_m = NULL;
-            i = sscanf(cmd, "SET console_w2c=%512ms", &buf_m);
-            if (i == 1) {
-                kiwi_str_decode_inplace(buf_m);
-                int slen = strlen(buf_m);
-                // cprintf(conn, "CONSOLE write %d <%s>\n", slen, kiwi_str_ASCII_static(buf_m));
-                if (conn->master_pty_fd > 0) {
-                    sb = buf_m;
-                    while (slen) {
-                        int burst = MIN(slen, 32);
-                        write(conn->master_pty_fd, sb, burst);
-                        // cprintf(conn, "CONSOLE burst %d <%.*s>\n", burst, burst, sb);
-                        sb += burst;
-                        slen -= burst;
-                    }
-                }
-                else
-                    // clprintf(conn, "CONSOLE: not open for write\n");
-                    kiwi_asfree(buf_m);
-                continue;
-            }
-
-            u4_t ch;
-            i = sscanf(cmd, "SET console_oob_key=%d", &ch);
-            if (i == 1) {
-                if (conn->console_child_pid && conn->oob_buf != NULL && ch <= 0xff) {
-                    conn->oob_buf[conn->oob_w] = ch;
-                    conn->oob_w++;
-                    if (conn->oob_w == N_OOB_BUF) conn->oob_w = 0;
-                    TaskWakeupF(conn->console_task_id, TWF_CANCEL_DEADLINE);
-                }
-                continue;
-            }
-
-            int rows, cols;
-            i = sscanf(cmd, "SET console_rows_cols=%d,%d", &rows, &cols);
-            if (i == 2) {
-                conn->console_rows = rows;
-                conn->console_cols = cols;
-                if (conn->master_pty_fd > 0) {
-                    struct winsize ws;
-                    memset(&ws, 0, sizeof(ws));
-                    ws.ws_row = rows;
-                    ws.ws_col = cols;
-                    // printf("console rows=%d cols=%d\n", rows, cols);
-                    scall("TIOCSWINSZ", ioctl(conn->master_pty_fd, TIOCSWINSZ, &ws));
-                    // scall("TIOCGWINSZ", ioctl(conn->master_pty_fd, TIOCGWINSZ, &ws));
-                    // printf("console TIOCGWINSZ %d,%d\n", ws.ws_row, ws.ws_col);
-                }
-                continue;
-            }
-
-            i = strcmp(cmd, "SET console_open");
-            if (i == 0) {
-                if (conn->console_child_pid == 0) {
-                    bool no_console = false;
-                    if (kiwi_file_exists(DIR_CFG "/opt.no_console"))
-                        no_console = true;
-
-                    bool console_local = admcfg_bool("console_local", NULL, CFG_REQUIRED);
-
-                    // conn->isLocal can be forced false for testing by using the URL "nolocal" parameter
-                    if (no_console == false && ((console_local && conn->isLocal) || !console_local)) {
-                        if (conn->oob_buf == NULL) conn->oob_buf = (u1_t*)malloc(N_OOB_BUF);
-                        conn->oob_w = conn->oob_r = 0;
-                        conn->console_task_id = CreateTask(console_task, conn, ADMIN_PRIORITY);
-                    }
-                    else if (no_console) {
-                        send_msg_encoded(conn, "ADM", "console_c2w", "CONSOLE: disabled because kiwi.config/opt.no_console file exists\n");
-                    }
-                    else {
-                        send_msg_encoded(conn, "ADM", "console_c2w", "CONSOLE: only available to local admin connection\n");
-                    }
-                }
+            if (strncmp(cmd, "SET console_", 12) == 0) {
                 continue;
             }
 

@@ -1,5 +1,7 @@
-#ifdef _WIN32
+// Cross-platform dynamic SDRplay API v3 bridge for OpenSDR (Windows & Linux).
+// Zero link-time dependency: loads sdrplay_api.dll (Windows) or libsdrplay_api.so.3 (Linux) at runtime.
 
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -7,6 +9,10 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <dlfcn.h>
+#include <strings.h>
+#endif
 
 #include "sdrplay_bridge.h"
 
@@ -16,6 +22,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
@@ -25,6 +32,7 @@
 
 #ifndef HAVE_SDRPLAY_API
 
+uint64_t sdrplay_bridge_usb_gaps() { return 0; }
 bool sdrplay_bridge_start(const SdrplayConfig&, double*) { return false; }
 void sdrplay_bridge_stop() {}
 bool sdrplay_bridge_is_active() { return false; }
@@ -36,13 +44,25 @@ void sdrplay_bridge_set_attn(float) {}
 
 namespace {
 
+inline int sp_stricmp(const char* a, const char* b) {
+#ifdef _WIN32
+    return _stricmp(a, b);
+#else
+    return strcasecmp(a, b);
+#endif
+}
+
 // 2M complex float samples (~16 MB = 250 ms @ 8 MSPS, 1.0 s @ 2 MSPS)
 constexpr size_t kRingPow2 = 21;
 constexpr size_t kRingSize = (1ULL << kRingPow2);
 constexpr size_t kRingMask = kRingSize - 1;
 
 struct SdrplayApiFns {
+#ifdef _WIN32
     HMODULE dll = nullptr;
+#else
+    void* dll = nullptr;
+#endif
     sdrplay_api_Open_t Open = nullptr;
     sdrplay_api_Close_t Close = nullptr;
     sdrplay_api_ApiVersion_t ApiVersion = nullptr;
@@ -57,8 +77,28 @@ struct SdrplayApiFns {
     sdrplay_api_Uninit_t Uninit = nullptr;
     sdrplay_api_Update_t Update = nullptr;
 
+    void* sym(const char* name) {
+        if (!dll) return nullptr;
+#ifdef _WIN32
+        return reinterpret_cast<void*>(GetProcAddress(dll, name));
+#else
+        return dlsym(dll, name);
+#endif
+    }
+
+    void unload() {
+        if (!dll) return;
+#ifdef _WIN32
+        FreeLibrary(dll);
+#else
+        dlclose(dll);
+#endif
+        dll = nullptr;
+    }
+
     bool load() {
         if (dll) return true;
+#ifdef _WIN32
         const char* candidates[] = {
             "sdrplay_api.dll",
             "C:\\Program Files\\SDRplay\\API\\x64\\sdrplay_api.dll",
@@ -76,10 +116,28 @@ struct SdrplayApiFns {
             fflush(stdout);
             return false;
         }
-
-        auto sym = [&](const char* name) -> FARPROC {
-            return GetProcAddress(dll, name);
+#else
+        const char* candidates[] = {
+            "libsdrplay_api.so.3",
+            "/usr/local/lib/libsdrplay_api.so.3",
+            "/usr/lib/libsdrplay_api.so.3",
+            "libsdrplay_api.so",
+            "/usr/local/lib/libsdrplay_api.so"
         };
+        for (const char* path : candidates) {
+            dll = dlopen(path, RTLD_NOW);
+            if (dll) {
+                printf("sdrplay: loaded %s\n", path);
+                break;
+            }
+        }
+        if (!dll) {
+            printf("sdrplay: libsdrplay_api.so.3 not found\n");
+            fflush(stdout);
+            return false;
+        }
+#endif
+
         Open            = reinterpret_cast<sdrplay_api_Open_t>(sym("sdrplay_api_Open"));
         Close           = reinterpret_cast<sdrplay_api_Close_t>(sym("sdrplay_api_Close"));
         ApiVersion      = reinterpret_cast<sdrplay_api_ApiVersion_t>(sym("sdrplay_api_ApiVersion"));
@@ -97,10 +155,9 @@ struct SdrplayApiFns {
         if (!Open || !Close || !ApiVersion || !LockDeviceApi || !UnlockDeviceApi ||
             !GetDevices || !SelectDevice || !ReleaseDevice || !GetErrorString ||
             !GetDeviceParams || !Init || !Uninit || !Update) {
-            printf("sdrplay: missing required exports in sdrplay_api.dll\n");
+            printf("sdrplay: missing required exports in SDRplay API library\n");
             fflush(stdout);
-            FreeLibrary(dll);
-            dll = nullptr;
+            unload();
             return false;
         }
         return true;
@@ -141,11 +198,15 @@ const char* hw_ver_name(unsigned char hw) {
     switch (hw) {
         case SDRPLAY_RSP1_ID:    return "RSP1 / MSI.SDR";
         case SDRPLAY_RSP1A_ID:   return "RSP1A";
+#ifdef SDRPLAY_RSP1B_ID
         case SDRPLAY_RSP1B_ID:   return "RSP1B";
+#endif
         case SDRPLAY_RSP2_ID:    return "RSP2 / RSP2pro";
         case SDRPLAY_RSPduo_ID:  return "RSPduo";
         case SDRPLAY_RSPdx_ID:   return "RSPdx";
+#ifdef SDRPLAY_RSPdxR2_ID
         case SDRPLAY_RSPdxR2_ID: return "RSPdx-R2";
+#endif
         default:                 return "Unknown RSP";
     }
 }
@@ -161,7 +222,6 @@ sdrplay_api_Bw_MHzT pick_bw(int req_bw_khz, double eff_sr_hz) {
         if (req_bw_khz <= 7000) return sdrplay_api_BW_7_000;
         return sdrplay_api_BW_8_000;
     }
-    // Auto-select largest anti-alias IF bandwidth strictly <= 0.90 * eff_sr_hz
     const double max_bw_khz = (eff_sr_hz * 0.90) / 1000.0;
     if (max_bw_khz >= 8000.0) return sdrplay_api_BW_8_000;
     if (max_bw_khz >= 7000.0) return sdrplay_api_BW_7_000;
@@ -174,7 +234,6 @@ sdrplay_api_Bw_MHzT pick_bw(int req_bw_khz, double eff_sr_hz) {
 }
 
 void pick_adc_fs_and_decim(double req_sr, double* out_fs, int* out_decim) {
-    // Hardware ADC range: 2.0 MSPS .. 10.0 MSPS; decimation factors: 1, 2, 4, 8, 16, 32
     static const int kDecims[] = {1, 2, 4, 8, 16, 32};
     double clamped = std::max<double>(62500.0, std::min<double>(10000000.0, req_sr));
     for (int d : kDecims) {
@@ -198,8 +257,6 @@ void stream_a_cb(short* xi, short* xq, sdrplay_api_StreamCbParamsT* params,
     uint64_t wp = g_sp.wr_pos.load(std::memory_order_relaxed);
     const uint64_t rp = g_sp.rd_pos.load(std::memory_order_acquire);
 
-    // Detect USB packet loss via firstSampleNum and insert smooth gap-fill samples
-    // so downstream DDC & audio clock stay locked at exact 1.000x (zero audio underruns!)
     uint32_t gap = 0;
     if (params) {
         if (reset || !g_sp.have_expected_sn) {
@@ -223,7 +280,6 @@ void stream_a_cb(short* xi, short* xq, sdrplay_api_StreamCbParamsT* params,
     }
 
     if (gap > 0) {
-        // Exponentially decay from last_sample to 0 over gap to avoid click spikes
         std::complex<float> fill = g_sp.last_sample;
         for (uint32_t i = 0; i < gap; i++) {
             fill *= 0.98f;
@@ -249,7 +305,6 @@ void event_cb(sdrplay_api_EventT eventId, sdrplay_api_TunerSelectT tuner,
     (void)cbContext;
     if (eventId == sdrplay_api_PowerOverloadChange) {
         if (params && params->powerOverloadParams.powerOverloadChangeType == sdrplay_api_Overload_Detected) {
-            // Defer ACK to DSP thread to avoid calling sdrplay_api_Update inside callback
             g_sp.overload_ack_needed.store(true, std::memory_order_release);
         }
     } else if (eventId == sdrplay_api_DeviceRemoved || eventId == sdrplay_api_DeviceFailure) {
@@ -273,7 +328,7 @@ bool sdrplay_bridge_start(const SdrplayConfig& cfg, double* out_actual_sr_hz) {
 
     sdrplay_api_ErrT err = g_sp.api.Open();
     if (err != sdrplay_api_Success) {
-        printf("sdrplay: sdrplay_api_Open failed: %s (check SDRplayAPIService)\n", g_sp.api.GetErrorString(err));
+        printf("sdrplay: sdrplay_api_Open failed: %s (check sdrplay service)\n", g_sp.api.GetErrorString(err));
         fflush(stdout);
         return false;
     }
@@ -390,34 +445,41 @@ bool sdrplay_bridge_start(const SdrplayConfig& cfg, double* out_actual_sr_hz) {
         ch->ctrlParams.agc.enable = sdrplay_api_AGC_DISABLE;
     }
 
-    // Device-specific antenna / notch / bias-T options
     const char* ant = (cfg.antenna && cfg.antenna[0]) ? cfg.antenna : "A";
-    if (g_sp.dev.hwVer == SDRPLAY_RSP1A_ID || g_sp.dev.hwVer == SDRPLAY_RSP1B_ID) {
+    if (g_sp.dev.hwVer == SDRPLAY_RSP1A_ID
+#ifdef SDRPLAY_RSP1B_ID
+        || g_sp.dev.hwVer == SDRPLAY_RSP1B_ID
+#endif
+    ) {
         dp->rsp1aParams.rfNotchEnable = cfg.rf_notch ? 1 : 0;
         dp->rsp1aParams.rfDabNotchEnable = cfg.dab_notch ? 1 : 0;
         ch->rsp1aTunerParams.biasTEnable = cfg.bias_t ? 1 : 0;
     } else if (g_sp.dev.hwVer == SDRPLAY_RSP2_ID) {
         ch->rsp2TunerParams.rfNotchEnable = cfg.rf_notch ? 1 : 0;
         ch->rsp2TunerParams.biasTEnable = cfg.bias_t ? 1 : 0;
-        if (_stricmp(ant, "HIZ") == 0) {
+        if (sp_stricmp(ant, "HIZ") == 0) {
             ch->rsp2TunerParams.amPortSel = sdrplay_api_Rsp2_AMPORT_1;
         } else {
             ch->rsp2TunerParams.amPortSel = sdrplay_api_Rsp2_AMPORT_2;
-            ch->rsp2TunerParams.antennaSel = (_stricmp(ant, "B") == 0)
+            ch->rsp2TunerParams.antennaSel = (sp_stricmp(ant, "B") == 0)
                 ? sdrplay_api_Rsp2_ANTENNA_B : sdrplay_api_Rsp2_ANTENNA_A;
         }
-    } else if (g_sp.dev.hwVer == SDRPLAY_RSPdx_ID || g_sp.dev.hwVer == SDRPLAY_RSPdxR2_ID) {
+    } else if (g_sp.dev.hwVer == SDRPLAY_RSPdx_ID
+#ifdef SDRPLAY_RSPdxR2_ID
+               || g_sp.dev.hwVer == SDRPLAY_RSPdxR2_ID
+#endif
+    ) {
         dp->rspDxParams.rfNotchEnable = cfg.rf_notch ? 1 : 0;
         dp->rspDxParams.rfDabNotchEnable = cfg.dab_notch ? 1 : 0;
         dp->rspDxParams.biasTEnable = cfg.bias_t ? 1 : 0;
-        if (_stricmp(ant, "B") == 0) dp->rspDxParams.antennaSel = sdrplay_api_RspDx_ANTENNA_B;
-        else if (_stricmp(ant, "C") == 0) dp->rspDxParams.antennaSel = sdrplay_api_RspDx_ANTENNA_C;
+        if (sp_stricmp(ant, "B") == 0) dp->rspDxParams.antennaSel = sdrplay_api_RspDx_ANTENNA_B;
+        else if (sp_stricmp(ant, "C") == 0) dp->rspDxParams.antennaSel = sdrplay_api_RspDx_ANTENNA_C;
         else dp->rspDxParams.antennaSel = sdrplay_api_RspDx_ANTENNA_A;
     } else if (g_sp.dev.hwVer == SDRPLAY_RSPduo_ID) {
         ch->rspDuoTunerParams.rfNotchEnable = cfg.rf_notch ? 1 : 0;
         ch->rspDuoTunerParams.rfDabNotchEnable = cfg.dab_notch ? 1 : 0;
         ch->rspDuoTunerParams.biasTEnable = cfg.bias_t ? 1 : 0;
-        ch->rspDuoTunerParams.tuner1AmPortSel = (_stricmp(ant, "HIZ") == 0)
+        ch->rspDuoTunerParams.tuner1AmPortSel = (sp_stricmp(ant, "HIZ") == 0)
             ? sdrplay_api_RspDuo_AMPORT_1 : sdrplay_api_RspDuo_AMPORT_2;
     }
 
@@ -431,7 +493,6 @@ bool sdrplay_bridge_start(const SdrplayConfig& cfg, double* out_actual_sr_hz) {
     g_sp.expected_sn = 0;
     g_sp.last_sample = std::complex<float>(0.0f, 0.0f);
     g_sp.overload_ack_needed.store(false);
-    // SDRplay API v3 outputs signed 14-bit IQ ([-8192..+8191]); normalize to 14-bit full scale
     g_sp.gain_scale = cfg.gain_lin * (1.0f / 8192.0f);
     g_sp.active.store(true);
 
@@ -510,7 +571,6 @@ bool sdrplay_bridge_read(std::complex<float>* dst, int count, int timeout_ms) {
         if (wp - rp < static_cast<uint64_t>(count)) return false;
     }
 
-    // If ring got too far ahead (>250 ms), skip oldest to keep low latency
     const uint64_t avail = wp - rp;
     if (avail > static_cast<uint64_t>(count) * 40ULL && avail > (kRingSize / 2)) {
         rp = wp - static_cast<uint64_t>(count);
@@ -537,16 +597,21 @@ void sdrplay_bridge_poll_events() {
 void sdrplay_bridge_set_attn(float attn_dB) {
     std::lock_guard<std::mutex> lk(g_sp.api_mtx);
     if (!g_sp.streaming || !g_sp.params || !g_sp.params->rxChannelA) return;
-    // Map KiwiSDR 0..31 dB attenuator slider cleanly to RSP LNA state steps (~3-6 dB/step)
     int max_lna = 3;
     switch (g_sp.dev.hwVer) {
         case SDRPLAY_RSP1_ID:    max_lna = 3; break;
         case SDRPLAY_RSP1A_ID:
-        case SDRPLAY_RSP1B_ID:   max_lna = 9; break;
+#ifdef SDRPLAY_RSP1B_ID
+        case SDRPLAY_RSP1B_ID:
+#endif
+            max_lna = 9; break;
         case SDRPLAY_RSP2_ID:    max_lna = 8; break;
         case SDRPLAY_RSPduo_ID:  max_lna = 9; break;
         case SDRPLAY_RSPdx_ID:
-        case SDRPLAY_RSPdxR2_ID: max_lna = 18; break;
+#ifdef SDRPLAY_RSPdxR2_ID
+        case SDRPLAY_RSPdxR2_ID:
+#endif
+            max_lna = 18; break;
         default:                 max_lna = 3; break;
     }
     int step = static_cast<int>(std::lround((std::max<double>(0.0, std::min<double>(31.5, attn_dB)) / 31.5) * max_lna));
@@ -561,4 +626,3 @@ void sdrplay_bridge_set_attn(float attn_dB) {
 }
 
 #endif // HAVE_SDRPLAY_API
-#endif // _WIN32

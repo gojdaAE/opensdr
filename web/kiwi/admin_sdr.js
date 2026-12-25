@@ -1044,11 +1044,11 @@ function kiwi_reg_html()
 		w3_div('',
          w3_div('w3-margin-T-10 w3-valign',
             '<header class="ui-admin-warning"><h5>' +
-            'More information on <a href="http://www.rx-888.com/web/guide/admin/public.html" target="_blank">rx-888.com</a><br><br>' +
+            'More information on <a href="https://github.com/gojdaAE/opensdr" target="_blank">github.com/gojdaAE/opensdr</a><br><br>' +
 
-            'To list your SDR on <a href="http://www.rx-888.com/web/rx" target="_blank">www.rx-888.com/web/rx</a> ' +
-            'edit the fields below and set the "<i>Register</i>" switch to <b>Yes</b>. ' +
-            'Look for a successful status result within a few minutes.<br>' +
+            'To configure public metadata for your OpenSDR receiver, ' +
+            'edit the fields below. ' +
+            'Look for a successful status result within a few minutes if public registration is enabled.<br>' +
             
             'The "<i>Location (lat, lon)</i>" field must be set properly for your SDR to be listed in the correct location.' +
             '</h5></header>'
@@ -1058,11 +1058,11 @@ function kiwi_reg_html()
 		'<hr>' +
 
 		w3_divs('w3-margin-bottom w3-container w3-center',
-         w3_switch_label('w3-label-inline w3-label-left w3-center', 'Register on <a href="http://www.rx-888.com/web/rx" target="_blank">www.rx-888.com/web/rx</a>?',
+         w3_switch_label('w3-label-inline w3-label-left w3-center', 'Register on public directory (<a href="https://github.com/gojdaAE/opensdr" target="_blank">OpenSDR</a>)?',
             'Yes', 'No', 'adm.kiwisdr_com_register', adm.kiwisdr_com_register, 'kiwisdr_com_register_cb'),
          w3_div('id-kiwisdr_com-reg-status-container',
             w3_div('w3-container',
-               w3_label('w3-show-inline-block w3-margin-R-16 w3-text-teal', 'rx-888.com registration status:') +
+               w3_label('w3-show-inline-block w3-margin-R-16 w3-text-teal', 'Public registration status:') +
                w3_div('id-kiwisdr_com-reg-status w3-show-inline-block w3-padding-LR-8 w3-text-black', '')
             )
          )
@@ -1109,7 +1109,7 @@ function kiwi_reg_html()
 		   w3_div('',
             w3_input_get('', 'Coverage frequency low (kHz)', 'sdr_hu_lo_kHz', 'admin_int_cb'),
 				w3_div('w3-text-black',
-				   'These two settings effect the frequency coverage label displayed on rx.rx-888.com <br>' +
+				   'These two settings affect the frequency coverage label displayed in public listings <br>' +
 				   'e.g. when set to 0 and 30000 "HF" is shown. If you\'re using a transverter <br>' +
 				   'then appropriate entries will cause "2m" or "70cm" to be shown. Other labels will be <br>' +
 				   'shown if you limit the range at HF due to antenna or filtering limitations.'
@@ -1165,7 +1165,7 @@ function kiwisdr_com_register_cb(path, idx, first)
       error = true;
    } else
    if (idx == w3_SWITCH_YES_IDX) {
-      text = '(waiting for rx-888.com response, can take several minutes in some cases)';
+      text = '(waiting for directory response, can take several minutes in some cases)';
    } else {    // w3_SWITCH_NO_IDX
       text = '(registration not enabled)';
    }
@@ -1305,7 +1305,7 @@ function dx_html()
             w3_text('', 'Warning: The configuration file /root/kiwi.config/dxcfg.json is corrupt. <br>' +
                'The error is: '+ dx.dxcfg_parse_error +
                '<br>Please use a text editor to fix the file (for example "nano /root/kiwi.config/dxcfg.json" in the admin console tab), ' +
-               'or restore from backup, and restart the Device. <br> Or ask for help on the Device forum or email support@rx-888.com')
+               'or restore from backup, and restart OpenSDR. <br> See <a href="https://github.com/gojdaAE/opensdr" target="_blank">github.com/gojdaAE/opensdr</a>')
          );
       color = ' w3-red';
 	   abort = true;
@@ -1317,7 +1317,7 @@ function dx_html()
             w3_text('', 'Warning: The configuration file /root/kiwi.config/dx_community_config.json is corrupt. <br>' +
                'The error is: '+ dx.dxcomm_cfg_parse_error +
                '<br>Please use a text editor to fix the file (for example "nano /root/kiwi.config/dx_community_config.json" in the admin console tab), ' +
-               'or restore from backup, and restart the Device. <br> Or ask for help on the Device forum or email support@rx-888.com')
+               'or restore from backup, and restart OpenSDR. <br> See <a href="https://github.com/gojdaAE/opensdr" target="_blank">github.com/gojdaAE/opensdr</a>')
          );
       color = ' w3-red';
 	}
@@ -1395,7 +1395,7 @@ function dx_html()
       w3_inline('w3-margin-T-16 w3-halign-space-between/',
          w3_inline('/w3-margin-between-16 w3-valign',
             w3_button(dx.button_section, '-', 'dx_expand_cb', 0),
-            w3_link(dx.link1, 'http://www.rx-888.com/web/guide/admin/dx.html#stored-dx-labels', 'Stored DX labels'),
+            w3_link(dx.link1, 'https://github.com/gojdaAE/opensdr', 'Stored DX labels'),
             w3_text('id-dx-list-saved w3-margin-left w3-padding-medium w3-text-black w3-hide', 'Changes saved')
          ),
          w3_inline('/w3-margin-between-16 w3-valign',

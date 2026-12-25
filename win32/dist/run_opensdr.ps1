@@ -1,15 +1,15 @@
-# SVO-888 Native Windows Supervisor Launcher
+# OpenSDR Native Windows Supervisor Launcher
 # - Zero "Terminate batch job (Y/N)" on Ctrl+C
 # - Automatically restarts websdr.exe when "Restart" is clicked in /admin (exit code 42)
-# - Reloads svo888.conf and swaps websdr_new.exe on every restart
+# - Reloads opensdr.conf (or legacy svo888.conf) and swaps websdr_new.exe on every restart
 
 $ErrorActionPreference = "Continue"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$Host.UI.RawUI.WindowTitle = "SVO-888 Native Windows Server"
+$Host.UI.RawUI.WindowTitle = "OpenSDR Native Windows Server"
 
 Set-Location -LiteralPath $PSScriptRoot
 
-function Load-SvoConf {
+function Load-OpenSdrConf {
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return }
     foreach ($raw in Get-Content -LiteralPath $Path -Encoding UTF8) {
@@ -28,22 +28,27 @@ function Load-SvoConf {
     }
 }
 
-$confPath = Join-Path $PSScriptRoot "svo888.conf"
+$confPath = Join-Path $PSScriptRoot "opensdr.conf"
+$legacyConf = Join-Path $PSScriptRoot "svo888.conf"
 
 while ($true) {
     if (Test-Path -LiteralPath ".\websdr_new.exe") {
         Move-Item -LiteralPath ".\websdr_new.exe" -Destination ".\websdr.exe" -Force -ErrorAction SilentlyContinue
     }
 
-    Load-SvoConf -Path $confPath
+    if (Test-Path -LiteralPath $confPath) {
+        Load-OpenSdrConf -Path $confPath
+    } elseif (Test-Path -LiteralPath $legacyConf) {
+        Load-OpenSdrConf -Path $legacyConf
+    }
 
     $port = if ($env:WEBSDR_HARNESS_PORT) { $env:WEBSDR_HARNESS_PORT } else { "8073" }
     Write-Host "============================================================" -ForegroundColor Cyan
-    Write-Host " SVO-888 Native Windows Server (SDRplay API v3 + TCP IQ)" -ForegroundColor White
+    Write-Host " OpenSDR Native Windows Server (SDRplay / RTL-SDR / TCP IQ)" -ForegroundColor White
     Write-Host " Web UI:     http://127.0.0.1:$port/" -ForegroundColor Green
     Write-Host " Admin UI:   http://127.0.0.1:$port/admin" -ForegroundColor Green
-    Write-Host " Config:     svo888.conf (reloaded automatically on Restart)" -ForegroundColor Gray
-    Write-Host " Source:     $($env:SOFT_IQ_SRC) (CF=$($env:SOFT_IQ_CF) Hz, SR=$($env:SOFT_IQ_SR) Hz, IFGR=$($env:SDRPLAY_IF_GR), LNA=$($env:SDRPLAY_LNA), PYR=$($env:SOFT_WF_PYRAMID))" -ForegroundColor Yellow
+    Write-Host " Config:     opensdr.conf (reloaded automatically on Restart)" -ForegroundColor Gray
+    Write-Host " Source:     $($env:SOFT_IQ_SRC) (CF=$($env:SOFT_IQ_CF) Hz, SR=$($env:SOFT_IQ_SR) Hz, PYR=$($env:SOFT_WF_PYRAMID), WIN=$($env:SOFT_WF_WIN))" -ForegroundColor Yellow
     Write-Host " Stop:       Ctrl+C" -ForegroundColor DarkGray
     Write-Host "============================================================" -ForegroundColor Cyan
 
@@ -52,7 +57,7 @@ while ($true) {
 
     if ($code -eq 42) {
         Write-Host ""
-        Write-Host "[SVO-888] Admin restart requested - reloading svo888.conf and restarting in 1s..." -ForegroundColor Cyan
+        Write-Host "[OpenSDR] Admin restart requested - reloading opensdr.conf and restarting in 1s..." -ForegroundColor Cyan
         Start-Sleep -Seconds 1
         continue
     }
@@ -63,7 +68,7 @@ while ($true) {
     }
 
     Write-Host ""
-    Write-Host "[SVO-888] websdr.exe exited with code $code" -ForegroundColor Red
+    Write-Host "[OpenSDR] websdr.exe exited with code $code" -ForegroundColor Red
     Write-Host "Press Enter to close..." -ForegroundColor Gray
     [void][Console]::ReadLine()
     break

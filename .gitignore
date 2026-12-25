@@ -1,5 +1,6 @@
 app/a.out
 *.zip
+*.tar.gz
 *.exe
 *.dll
 *.tmp
@@ -7,8 +8,11 @@ app/a.out
 build
 build-native
 build-win
+build-linux
 dist-win
+dist-linux
 kiwi.data
+opensdr.conf
 svo888.conf
 debug
 node_modules

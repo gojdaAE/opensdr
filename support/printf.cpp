@@ -23,7 +23,7 @@
 #include <stdarg.h>
 #include <time.h>
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(NATIVE_HARNESS)
 #define UNW_LOCAL_ONLY
 #include <libunwind.h>
 #include <cxxabi.h>
@@ -52,9 +52,9 @@ void kiwi_exit(int err) {
 #pragma clang diagnostic ignored "-Winline-asm"
 #endif
 void kiwi_backtrace(const char* id, u4_t printf_type) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(NATIVE_HARNESS)
     (void)printf_type;
-    printf("%s: (backtrace disabled on Win32)\n", id);
+    printf("%s: (backtrace disabled on native build)\n", id);
 #else
     unw_cursor_t cursor;
     unw_context_t context;

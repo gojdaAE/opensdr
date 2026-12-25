@@ -430,7 +430,7 @@ static int _UPnP_port_open(void* param) {
         }
         else {
             lprintf("UPnP: No IGD UPnP local network firewall/router found\n");
-            lprintf("UPnP: See rx-888.com for help manually adding a NAT rule on your firewall/router\n");
+            lprintf("UPnP: See https://github.com/gojdaAE/opensdr for help manually adding a NAT rule on your firewall/router\n");
             rtn = 2;
         }
     }

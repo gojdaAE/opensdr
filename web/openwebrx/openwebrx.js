@@ -9312,7 +9312,7 @@ function dx_help(show)
                '<br><br>' +
                
                'Information about using the controls for editing the stored labels can be found ' +
-               '<a href="http://www.rx-888.com/web/" target="_blank">here</a>.' +
+               '<a href="https://github.com/gojdaAE/opensdr" target="_blank">here</a>.' +
                '<br><br>' +
                
                'Because there are so many EiBi labels (about 6000) they are organized into 12 categories with visibility ' +
@@ -9374,8 +9374,8 @@ function dx_help(show)
 
                'For example, to select only the EiBi ALE and FAX categories: <i>dx=none,ale,fax</i> <br>' +
                'To select all except the CW and Time categories: <i>dx=cw,time</i> <br>' +
-               'To just select the EiBi database: <i>dx</i> (e.g. <i>web-888.local:8073/?dx</i>)<br>' +
-               'To also bring up the EiBi control panel: <i>dx=op</i> (e.g. <i>web-888.local:8073/?dx=op</i>)<br>' +
+               'To just select the EiBi database: <i>dx</i> (e.g. <i>opensdr.local:8073/?dx</i>)<br>' +
+               'To also bring up the EiBi control panel: <i>dx=op</i> (e.g. <i>opensdr.local:8073/?dx=op</i>)<br>' +
                'Keywords are case-insensitive and can be abbreviated. For example: <br>' +
                '<i>dx=n,bc,f:0</i> (show only broadcast stations without time/day filtering) <br>' +
                'To select the stored label database: <i>dx=0</i> or <i>dx=sto</i><br>' +
@@ -10405,19 +10405,18 @@ function panels_setup()
          )
 		) +
 		w3_inline_percent('id-vol-comp w3-valign w3-margin-T-2/class-slider w3-last-halign-end',
-			w3_text('w3-text-css-orange', 'Volume'), 14,
-         w3_slider('id-input-volume w3-wheel', '', '', kiwi.volume, 0, 200, 1, 'setvolume_cb'), 35,
+			w3_text('w3-text-css-orange', 'Volume'), 17,
+         w3_slider('id-input-volume w3-wheel', '', '', kiwi.volume, 0, 200, 1, 'setvolume_cb'), 50,
+         '&nbsp;', 6,
          w3_div('',
             w3_select('id-deemp id-deemp2-ofm w3-text-red||title="de-emphasis"', '', 'de-<br>emp', 'de_emphasis', de_emphasis, de_emphasis_s, 'de_emp_cb', 0),
             w3_select('id-deemp id-deemp2-nfm w3-text-red w3-hide', '', 'de-<br>emp', 'de_emphasis_nfm', de_emphasis_nfm, de_emphasis_nfm_s, 'de_emp_cb', 1)
-         ), 27,
-		   w3_button('id-button-compression class-button w3-hcenter||title="compression"', 'Comp', 'toggle_or_set_compression')
+         )
 		) +
       w3_inline_percent('id-pan w3-valign w3-hide/class-slider w3-last-halign-end',
          w3_text('w3-text-css-orange', 'Pan'), 17,
-         w3_slider('id-pan-value w3-wheel', '', '', kiwi.pan, -1, 1, 0.01, 'setpan_cb'), 50,
-         '&nbsp;', 3, w3_div('id-pan-field'), 8, '&nbsp;', 7,
-		   w3_button('id-button-compression class-button w3-hcenter||title="compression"', 'Comp', 'toggle_or_set_compression')
+         w3_slider('id-pan-value w3-wheel', '', '', kiwi.pan, -1, 1, 0.01, 'setpan_cb'), 64,
+         '&nbsp;', 3, w3_div('id-pan-field')
       ) +
       w3_inline_percent('id-squelch w3-valign/class-slider w3-last-halign-end',
 			w3_text('id-squelch-label', 'Squelch'), 15,
@@ -10482,7 +10481,8 @@ function panels_setup()
    //toggle_or_set_test(0);
    //w3_show('id-button-test', dbgUs);
    //toggle_or_set_audio(toggle_e.FROM_COOKIE | toggle_e.SET, 1);
-   toggle_or_set_compression(toggle_e.FROM_COOKIE | toggle_e.SET, 1);
+   // Audio compression removed: always clean 16-bit PCM
+   toggle_or_set_compression(toggle_e.SET, 0);
 	squelch_setup(toggle_e.FROM_COOKIE);
    audio_panner_ui_init();
 
@@ -10536,7 +10536,7 @@ function panels_setup()
 	w3_el('id-news').style.backgroundColor = news_color;
 	w3_el("id-news-inner").innerHTML =
 		'<span style="font-size: 14pt; font-weight: bold;">' +
-			'СВО-888 launched'
+			'OpenSDR launched'
 		'</span>' +
 		'';
 
@@ -10559,7 +10559,7 @@ function panels_setup()
 
 	w3_el("id-readme-inner").innerHTML =
 		'<span style="font-size: 15pt; font-weight: bold;">Welcome!</span>' +
-		'&nbsp;&nbsp;&nbsp;Project website: <a href="http://www.rx-888.com/web" target="_blank">www.rx-888.com/web</a>&nbsp;&nbsp;&nbsp;&nbsp;Here are some tips:' +
+		'&nbsp;&nbsp;&nbsp;Project GitHub: <a href="https://github.com/gojdaAE/opensdr" target="_blank">github.com/gojdaAE/opensdr</a>&nbsp;&nbsp;&nbsp;&nbsp;Here are some tips:' +
 		'<ul style="padding-left: 12px;">' +
 		'<li> Windows: Firefox, Chrome & Edge work; IE does not work. </li>' +
 		'<li> Mac & Linux: Safari, Firefox, Chrome & Opera should work fine. </li>' +
@@ -10599,7 +10599,7 @@ function panels_setup()
 	      w3_text('w3-text-css-orange', 'Links'),
 	      w3_text('',
             (admin_email? '<a href="javascript:sendmail(\''+ admin_email +'\');">Owner/Admin</a> | ' : '') +
-            'СВО-888 '
+            'OpenSDR '
          )
 		) +
 		w3_div('id-status-adc') +
@@ -11755,25 +11755,9 @@ var btn_compression = 0;
 
 function toggle_or_set_compression(set, val)
 {
-   // Prevent compression setting changes while recording.
-   if (recording) {
-      return;
-   }
-
-	if (isNumber(set))
-		btn_compression = kiwi_toggle(set, val, btn_compression, 'last_compression');
-	else
-		btn_compression ^= 1;
-
-   w3_els('id-button-compression',
-      function(el) {
-         el.style.color = btn_compression? 'lime':'white';
-         el.style.visibility = 'visible';
-         freqset_select();
-      });
-	writeCookie('last_compression', btn_compression.toString());
-	//console.log('SET compression='+ btn_compression.toFixed(0));
-	snd_send('SET compression='+ btn_compression.toFixed(0));
+   btn_compression = 0;
+	writeCookie('last_compression', '0');
+	snd_send('SET compression=0');
 }
 
 
@@ -12473,7 +12457,7 @@ function owrx_msg_cb(param, ws)     // #msg-proc
 			break;
 		case "audio_init":
          toggle_or_set_audio(toggle_e.FROM_COOKIE | toggle_e.SET, 1);
-			audio_init(+param[1], btn_less_buffering, kiwi_toggle(toggle_e.FROM_COOKIE | toggle_e.SET, 1, 1, 'last_compression'));
+			audio_init(+param[1], btn_less_buffering, 0);
 			break;
 		case "audio_camp":
          var p = param[1].split(',');

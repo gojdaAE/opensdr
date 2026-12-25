@@ -35,7 +35,7 @@ static volatile LONG g_win32_stopping = 0;
 static BOOL WINAPI win32_console_ctrl_handler(DWORD ctrl_type) {
     if (ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT || ctrl_type == CTRL_CLOSE_EVENT) {
         if (InterlockedExchange(&g_win32_stopping, 1) == 0) {
-            printf("\nSVO-888: stopping (releasing hardware)...\n");
+            printf("\nOpenSDR: stopping (releasing hardware)...\n");
             fflush(stdout);
             if (g_win32_stop_cb) g_win32_stop_cb();
         }
@@ -104,10 +104,11 @@ extern "C" void win32_init_runtime(void) {
     // 1 ms Windows multimedia timer resolution for smooth audio & waterfall pacing
     timeBeginPeriod(1);
 
-    // UTF-8 console output so Cyrillic branding ("СВО-888") renders cleanly in Windows Terminal / PowerShell
+    // UTF-8 console output so Unicode branding renders cleanly in Windows Terminal / PowerShell
     SetConsoleOutputCP(CP_UTF8);
 
-    // Load defaults from ./svo888.conf if present (without overriding explicit env vars)
+    // Load defaults from ./opensdr.conf (or legacy ./svo888.conf) without overriding explicit env vars
+    win32_load_conf_file("opensdr.conf");
     win32_load_conf_file("svo888.conf");
 }
 

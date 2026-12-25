@@ -1,5 +1,5 @@
 # ============================================================
-#  SVO-888 Native Windows Server — Configuration
+#  OpenSDR Native Windows Server — Configuration
 #  Настраивается через /admin (вкладка SDR) или вручную.
 #  Перечитывается автоматически при каждом Restart сервера.
 # ============================================================
@@ -7,11 +7,11 @@
 # Порт веб-интерфейса (http://127.0.0.1:8073/ и /admin)
 WEBSDR_HARNESS_PORT=8073
 
-# Источник IQ: auto (SDRplay -> TCP -> synth), sdrplay, tcp, synth
+# Источник IQ: auto (SDRplay -> RX-888 MkII -> RTL-SDR -> TCP -> synth), rx888, sdrplay, rtlsdr, tcp, synth
 SOFT_IQ_SRC=auto
 
 # Центральная частота (Гц) и частота дискретизации (Гц)
-# Примеры: 2000000 (2 MSPS), 6000000 (6 MSPS), 8000000 (8 MSPS), 10000000 (10 MSPS)
+# SDRplay: до 10000000 (10 MSPS) | RTL-SDR: 2048000 / 2400000 (до 3.2 MSPS)
 SOFT_IQ_CF=8000000
 SOFT_IQ_SR=10000000
 
@@ -44,6 +44,26 @@ SDRPLAY_DAB_NOTCH=0        # режекторный DAB фильтр (0/1)
 SDRPLAY_BIAST=0            # питание LNA по кабелю Bias-T (0/1)
 SDRPLAY_PPM=0              # коррекция частоты в ppm
 SDRPLAY_SERIAL=            # серийник конкретного SDRplay (пусто = первый найденный)
+
+# Настройки RX-888 MkII (USB 3.0 Direct Sampling ADC 0..32 MHz)
+RX888_SR=64000000          # 64000000 (0..32 МГц), 64800000, 32000000 (0..16 МГц), 16000000
+RX888_ATT=0                # DAT-31 RF аттенюатор (0..31.5 дБ, шаг 0.5 дБ)
+RX888_GAIN=10              # AD8370 VGA усиление (-11..+34 дБ)
+RX888_PGA=1                # PGA вкл/выкл (0/1)
+RX888_DITHER=1             # LTC2208 dither (0/1)
+RX888_RAND=1               # LTC2208 randomizer (0/1)
+RX888_BIAS_HF=0            # питание HF Bias-T (0/1)
+RX888_FIRMWARE=SDDC_FX3.img # прошивка FX3 (загружается автоматически в RAM)
+RX888_SERIAL=              # серийник RX-888 MkII (пусто = первый найденный)
+
+# Настройки RTL-SDR (RTL2832U / RTL-SDR Blog V3 & V4)
+RTLSDR_INDEX=0             # индекс USB-донгла (0 = первый)
+RTLSDR_GAIN=auto           # auto или ручное усиление в дБ (напр. 29.7, 36.4, 49.6)
+RTLSDR_AGC=0               # 0 = выкл (стабильная полка ВФ), 1 = цифровая АРУ RTL2832U
+RTLSDR_DIRECT=0            # 0 = квадратурный (Blog V4 / VHF), 1 = Direct I, 2 = Direct Q (HF на Blog V3)
+RTLSDR_PPM=0               # коррекция кварца в ppm
+RTLSDR_BIAST=0             # питание Bias-T 4.5V (0/1)
+RTLSDR_SERIAL=             # серийник RTL-SDR (пусто = выбор по индексу)
 
 # Резервный вход IQ по TCP (GNU Radio / SoapySDR)
 SOFT_IQ_PORT=5000          # 0 = отключить TCP-приёмник

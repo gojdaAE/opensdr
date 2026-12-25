@@ -91,6 +91,8 @@ int main(int argc, char* argv[]) {
 #ifdef _WIN32
     win32_init_runtime();
     win32_set_ctrl_handler(peri_free);
+#elif defined(NATIVE_HARNESS)
+    native_init_runtime();
 #endif
 
     version_maj = VERSION_MAJ;
@@ -234,7 +236,16 @@ int main(int argc, char* argv[]) {
     bool update_admcfg = false;
     kiwi.airband = admcfg_default_bool("airband", false, &update_admcfg);
     kiwi.wf_share = admcfg_default_bool("wf_share", false, &update_admcfg);
+#ifdef NATIVE_HARNESS
+    // OpenSDR always uses 32 MHz (0..30.72 MHz) HF scale — 64 MHz Zynq mode is removed.
+    kiwi.narrowband = true;
+    if (!admcfg_default_bool("narrowband", true, &update_admcfg)) {
+        admcfg_set_bool("narrowband", true);
+        update_admcfg = true;
+    }
+#else
     kiwi.narrowband = admcfg_default_bool("narrowband", false, &update_admcfg);
+#endif
     kiwi.airband_adc_clock =
         admcfg_default_int("airband_adc_clock", AIRBAND_ADC_CLOCK_98_304, &update_admcfg);
     if (kiwi.airband_adc_clock < 0 || kiwi.airband_adc_clock >= AIRBAND_ADC_CLOCK_COUNT) {
@@ -362,8 +373,8 @@ int main(int argc, char* argv[]) {
         if (_kiwi_restart)
         {
             mqtt_publish("stop", "");
-#ifdef _WIN32
-            printf("ADMIN: restarting SVO-888 (releasing hardware)...\n");
+#if defined(_WIN32) || defined(NATIVE_HARNESS)
+            printf("ADMIN: restarting OpenSDR (releasing hardware)...\n");
             fflush(stdout);
             peri_free();
             _exit(42);

@@ -1,0 +1,18 @@
+[Unit]
+Description=OpenSDR Native Multi-User WebSDR Server
+After=network-online.target sdrplay.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/opensdr
+ExecStart=/opt/opensdr/run_opensdr.sh
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=65536
+# Uncomment to run as a dedicated non-root user (requires 99-opensdr.rules):
+# User=opensdr
+# Group=plugdev
+
+[Install]
+WantedBy=multi-user.target

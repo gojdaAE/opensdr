@@ -50,6 +50,7 @@ extern int fpga_get_wf(int rx_chan);
 extern void fpga_free_wf(int wf_chan, int rx_chan);
 extern void fpga_read_wf(int wf_chan, void* buf, uint32_t size);
 #ifdef NATIVE_HARNESS
+extern void native_init_runtime();
 extern bool fpga_read_wf_pwr(int rx_chan, int zoom, int decim, uint64_t i_offset,
                              double adc_clock_hz, int n_bins, float df_px_hz,
                              int interp_mode, int req_fps, float* pwr_out);

@@ -241,7 +241,7 @@ void c2s_sound(void* param) {
     s->agc = 1;
     s->thresh = -90;
     s->decay = 50;
-    s->compression = 1;
+    s->compression = 0; // Audio compression removed: always clean 16-bit PCM
     s->nb_algo = NB_OFF;
     s->nr_algo = NR_OFF_;
     s->nr_param[NR_DENOISE][0] = SUPER_NR_DEFAULT_LEVEL;

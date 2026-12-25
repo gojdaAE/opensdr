@@ -319,13 +319,8 @@ void rx_sound_cmd(conn_t* conn, double frate, int n, char* cmd) {
         n = sscanf(cmd, "SET compression=%d", &_comp);
         if (n == 1) {
             did_cmd = true;
-            // printf("compression %d\n", _comp);
-            if (_comp && (s->compression != _comp)) { // when enabling compression reset AGC, compression state
-                if (s->cmd_recv & CMD_AGC)
-                    m_Agc[rx_chan].SetParameters(s->agc, s->hang, s->thresh, s->manGain, s->slope, s->decay, frate);
-                memset(&s->adpcm_snd, 0, sizeof(ima_adpcm_state_t));
-            }
-            s->compression = _comp;
+            // Audio compression removed: always stream uncompressed 16-bit PCM
+            s->compression = 0;
         }
         break;
     }

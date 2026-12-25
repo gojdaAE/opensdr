@@ -268,8 +268,8 @@ rtn:
 isLocal_t isLocal_if_ip(conn_t* conn, char* remote_ip_s, const char* log_prefix) {
     int i, rc;
 
-#ifdef _WIN32
-    // On native Windows builds, treat IPv4/IPv6 loopback (127.0.0.1 / ::1) as local admin host
+#if defined(_WIN32) || defined(NATIVE_HARNESS)
+    // On native PC builds (Windows & Linux), treat IPv4/IPv6 loopback (127.0.0.1 / ::1) as local admin host
     if (remote_ip_s != NULL && (
             strcmp(remote_ip_s, "127.0.0.1") == 0 ||
             strcmp(remote_ip_s, "::ffff:127.0.0.1") == 0 ||

@@ -30,7 +30,7 @@ typedef enum { ESPEED_AUTO = 0,
                ESPEED_10M = 1,
                ESPEED_100M = 2 } espeed_e;
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(NATIVE_HARNESS)
 #define MAX_RX_CHANS         128 // must be pow2, see coroutines.h:CTF_CHANNEL
 #define MAX_WF_CHANS         128
 #else

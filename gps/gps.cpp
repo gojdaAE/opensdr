@@ -6,7 +6,9 @@
 #include "gps_.h"
 #include "clk.h"
 
+#ifndef NATIVE_HARNESS
 #include <gps.h>
+#endif
 #include <math.h>
 #include <unistd.h>
 
@@ -20,6 +22,12 @@ const char* Week[] = {
     "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"
 };
 
+#ifdef NATIVE_HARNESS
+void gps_main(int argc, char* argv[]) {
+    (void)argc;
+    (void)argv;
+}
+#else
 static struct gps_data_t gps_handle;
 
 static void gps_task(void* param);
@@ -49,6 +57,7 @@ void gps_main(int argc, char* argv[]) {
     CreateTaskF(gps_task, 0, GPS_PRIORITY, CTF_NO_LOG);
     CreateTaskF(pps_task, 0, GPS_PRIORITY, CTF_NO_LOG);
 }
+#endif
 
 /* convert calendar day/time to time -------------------------------------------
  * convert calendar day/time to gtime_t struct
@@ -84,6 +93,7 @@ gtime_t gpst2time(int week, double sec) {
     return t;
 }
 
+#ifndef NATIVE_HARNESS
 static const double _a = 6378137.0;
 static const double _b = 6356752.31424518;
 static const double a2 = _a * _a;
@@ -293,3 +303,4 @@ static void gps_callback(struct gps_data_t* gpsdata) {
 
     lock_leave(&gps_lock);
 }
+#endif // !NATIVE_HARNESS

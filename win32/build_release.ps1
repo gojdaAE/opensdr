@@ -1,4 +1,4 @@
-# Packages a clean, redistributable SVO-888-win64.zip without personal configs or usage stats.
+# Packages a clean, redistributable OpenSDR-win64.zip without personal configs or usage stats.
 param(
     [string]$OutZip = ""
 )
@@ -10,7 +10,7 @@ $UnixCfg  = Join-Path $RepoRoot "unix_env\kiwi.config"
 $DistTpl  = Join-Path $PSScriptRoot "dist"
 
 if (-not $OutZip) {
-    $OutZip = Join-Path $RepoRoot "SVO-888-win64.zip"
+    $OutZip = Join-Path $RepoRoot "OpenSDR-win64.zip"
 }
 
 $ExePath = Join-Path $DistWin "websdr.exe"
@@ -18,23 +18,27 @@ if (-not (Test-Path -LiteralPath $ExePath)) {
     throw "websdr.exe not found in $DistWin. Build and deploy first."
 }
 
-$Stage = Join-Path ([System.IO.Path]::GetTempPath()) ("svo888_pkg_" + [System.Guid]::NewGuid().ToString("N"))
-$PkgDir = Join-Path $Stage "SVO-888"
+$Stage = Join-Path ([System.IO.Path]::GetTempPath()) ("opensdr_pkg_" + [System.Guid]::NewGuid().ToString("N"))
+$PkgDir = Join-Path $Stage "OpenSDR"
 $PkgCfg = Join-Path $PkgDir "config"
 New-Item -ItemType Directory -Force -Path $PkgCfg | Out-Null
 
 try {
-    # 1. Binary + MSYS2 runtime DLLs
+    # 1. Binary + runtime DLLs (MSYS2 UCRT64 + rtlsdr.dll / libusb-1.0.dll if present)
     Copy-Item -LiteralPath $ExePath -Destination (Join-Path $PkgDir "websdr.exe")
-    Get-ChildItem -LiteralPath $DistWin -Filter "lib*.dll" | ForEach-Object {
+    Get-ChildItem -LiteralPath $DistWin -Filter "*.dll" | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $PkgDir $_.Name)
     }
 
-    # 2. Clean launcher & default config template
-    Copy-Item -LiteralPath (Join-Path $DistTpl "run_svo888.bat") -Destination (Join-Path $PkgDir "run_svo888.bat")
-    Copy-Item -LiteralPath (Join-Path $DistTpl "run_svo888.ps1") -Destination (Join-Path $PkgDir "run_svo888.ps1")
-    Copy-Item -LiteralPath (Join-Path $DistTpl "svo888.conf.example") -Destination (Join-Path $PkgDir "svo888.conf")
+    # 2. Clean launcher, default config template, and RX-888 FX3 firmware
+    Copy-Item -LiteralPath (Join-Path $DistTpl "run_opensdr.bat") -Destination (Join-Path $PkgDir "run_opensdr.bat")
+    Copy-Item -LiteralPath (Join-Path $DistTpl "run_opensdr.ps1") -Destination (Join-Path $PkgDir "run_opensdr.ps1")
+    Copy-Item -LiteralPath (Join-Path $DistTpl "opensdr.conf.example") -Destination (Join-Path $PkgDir "opensdr.conf")
     Copy-Item -LiteralPath (Join-Path $RepoRoot "README.md") -Destination (Join-Path $PkgDir "README.md")
+    $fx3Fw = Join-Path $DistTpl "SDDC_FX3.img"
+    if (Test-Path -LiteralPath $fx3Fw) {
+        Copy-Item -LiteralPath $fx3Fw -Destination (Join-Path $PkgDir "SDDC_FX3.img")
+    }
 
     # 3. Factory-clean config/ (dist.* renamed to active defaults + samples/, ZERO personal passwords/usage)
     $distMap = @{

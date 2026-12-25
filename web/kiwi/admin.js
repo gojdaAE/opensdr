@@ -327,7 +327,7 @@ function control_html()
             w3_div('ui-admin-control-action-copy',
                w3_div('ui-admin-control-action-title', 'Receiver device') +
                w3_div('ui-admin-control-action-desc',
-                  'Reboot the complete СВО-888 device and all receiver services.')
+                  'Reboot the complete OpenSDR device and all receiver services.')
             ) +
             w3_button('ui-admin-control-action-button w3-blue', 'Reboot device',
                'control_reboot_cb')
@@ -336,13 +336,6 @@ function control_html()
 
    var radio =
       w3_div('ui-admin-control-fields',
-         w3_div('ui-admin-control-field w3-restart',
-            w3_div('ui-admin-control-field-title', 'HF frequency range') +
-            w3_div('ui-admin-control-field-desc',
-               'Select the FPGA firmware range used for HF reception.') +
-            w3_switch_label('w3-center', '', '32 MHz', '64 MHz',
-               'adm.narrowband', adm.narrowband, 'wf_narrowband_enabled_cb')
-         ) +
          w3_div('ui-admin-control-field w3-restart',
             w3_div('ui-admin-control-field-title', 'Receiver bandwidth') +
             w3_div('ui-admin-control-field-desc',
@@ -442,7 +435,7 @@ function control_html()
       n_camp_u[i] = i.toFixed(0);
    var snr_interval_u = [ 'disable', 'hourly', '4 hours', '6 hours', '24 hours' ];
    var tlimit_help =
-				w3_div('w3-text-black', 'Password users can give to override time limits. <br> To specify in URL: web-888.local:8073/?pwd=<i>password</i>')
+				w3_div('w3-text-black', 'Password users can give to override time limits. <br> To specify in URL: opensdr.local:8073/?pwd=<i>password</i>')
          ;
 
    var limits =
@@ -701,7 +694,7 @@ function control_confirm_cb()
 	} else
 	if (pending_power_off) {
 		ext_send('SET power_off');
-		wait_then_reload_page(0, 'Powering off СВО-888');
+		wait_then_reload_page(0, 'Powering off OpenSDR');
 	} else {
 	   w3_call(control_confirm_cb_func);
 	}
@@ -746,14 +739,14 @@ function connect_html()
 			'<header class="ui-admin-warning"><h5>' +
 			'If you are not able to make an incoming connection from the Internet to your SDR because ' +
 			'of problems <br> with your router or Internet Service Provider (ISP) then please consider using' +
-         '<a href="http://www.rx-888.com/web/manual" target="_blank">reverse proxy service</a>' +
+         '<a href="https://github.com/gojdaAE/opensdr" target="_blank">OpenSDR documentation</a>' +
 			'</h5></header>'
 		) +
 		
       '<hr>' +
       w3_divs('w3-container/w3-tspace-8',
-         w3_label('w3-bold', 'What domain name or IP address will people use to connect to your СВО-888?<br>' +
-            'If you are listing on rx.rx-888.com this information will be part of your entry.<br>' +
+         w3_label('w3-bold', 'What domain name or IP address will people use to connect to your OpenSDR?<br>' +
+            'This address will be used for external links and sharing.<br>' +
             'Click one of the five options below and enter any additional information:<br><br>'),
          
          // (n/a anymore) w3-static because w3-sidenav does a position:fixed which is no good here at the bottom of the page
@@ -808,7 +801,7 @@ function connect_html()
          w3_div('ui-admin-duc-guide',
             '<strong>Setup guide</strong>' +
             '<span>Configure a noip.com DDNS key before enabling the update client. ' +
-            '<a href="http://www.rx-888.com/web/guide/admin/connect.html" target="_blank">Read the DUC instructions</a>.</span>'
+            '<a href="https://github.com/gojdaAE/opensdr" target="_blank">OpenSDR GitHub</a>.</span>'
          ),
 
          w3_div('ui-admin-duc-group',
@@ -858,7 +851,7 @@ function connect_html()
          w3_div('w3-container w3-valign',
             '<header class="ui-admin-warning"><h6>' +
             'Please read these instructions before use: ' +
-            '<a href="http://www.rx-888.com/web/manual" target="_blank">reverse proxy service</a>' +
+            '<a href="https://github.com/gojdaAE/opensdr" target="_blank">OpenSDR documentation</a>' +
             '</h6></header>'
          ),
 
@@ -1200,7 +1193,7 @@ function connect_rev_status_cb(status)
 		case   1: s = 'New account, registration successful'; break;
 		case   2: s = 'Updating host name, registration successful'; break;
 		case 100: s = 'User key or host name field blank'; break;
-		case 101: s = 'User key invalid. Did you email your user/API key to support@rx-888.com as per the instructions?'; break;
+		case 101: s = 'User key invalid. Check your proxy configuration in OpenSDR docs (github.com/gojdaAE/opensdr).'; break;
 		case 102: s = 'Host name already in use; please choose another and retry'; break;
 		case 103: s = 'Invalid characters in user key or host name field (use a-z, 0-9, -, _)'; break;
 		case 200: s = 'Reverse proxy enabled and running'; break;
@@ -1385,7 +1378,7 @@ function update_primary_cb()
       update_primary_set('restarting');
       update_progress(false);
       ext_send('SET reboot');
-      wait_then_reload_page(45, 'Rebooting СВО-888');
+      wait_then_reload_page(45, 'Rebooting OpenSDR');
    }
 }
 
@@ -2892,7 +2885,7 @@ function console_html()
          w3_button('w3-blue', 'ping DNS', 'console_cmd_cb',
             'console_input_cb|ping -c3 1.1.1.1; ping -c3 8.8.8.8'),
          w3_button('w3-blue', 'ping rx-888', 'console_cmd_cb',
-            'console_input_cb|ping -c3 www.rx-888.com')
+            'console_input_cb|ping -c3 github.com')
       );
 
    var terminal =
@@ -3278,7 +3271,7 @@ function security_html()
 			'you want to allow user connections without needing a password. <br>' +
 			'If below "Admin auto-login from local net even if password set" is set to "No", ' +
 			'<i>and you forget the admin password</i>, then you\'ll have no way to bring up the admin page. <br>' +
-			'In that case the only way to recover is to ssh/PuTTY into Debian on the СВО-888 and remove the password encryption files manually.' +
+			'In that case the only way to recover is to edit admin.json in the OpenSDR config folder and remove the password fields manually.' +
 			'</h5></header>'
 		) +
 	*/
@@ -3327,21 +3320,6 @@ function security_html()
 		);
 
    var s2 =
-		'<hr>' +
-		w3_inline_percent('w3-container/w3-hspace-16 w3-text-teal',
-			w3_div('',
-            w3_switch_label('', 'Restrict console connections <br> to the local network?',
-               'Yes', 'No', 'adm.console_local', adm.console_local, 'admin_radio_YN_cb')
-			), 25,
-
-			w3_div('w3-text-black',
-				'Set to "Yes" (default) to restrict use of the console tab ' +
-				'to connections from the local network. This is an important ' +
-				'security enhancement. You might want to set to "No" if the  ' +
-				'Kiwi has difficulty determining your local network address. '
-			), 33
-		) +
-
 		'<hr>' +
 		w3_inline_percent('w3-container/w3-hspace-16 w3-text-teal',
 			w3_div('',
@@ -3771,7 +3749,7 @@ function kiwi_ws_open(conn_type, cb, cbp)
 }
 
 ////////////////////////////////
-// soft sdr / hardware (svo888.conf)
+// soft sdr / hardware (opensdr.conf)
 ////////////////////////////////
 
 var soft_sdr_state = {
@@ -3813,7 +3791,7 @@ function soft_sdr_html()
             '<div class="ui-admin-control-action-copy">' +
                '<div class="ui-admin-control-action-title">Save configuration</div>' +
                '<div id="id-soft-sdr-status" class="ui-admin-control-action-desc">' +
-                  'Settings are stored in <code>svo888.conf</code>. Restart the server to apply changes.' +
+                  'Settings are stored in <code>opensdr.conf</code>. Restart the server to apply changes.' +
                '</div>' +
             '</div>' +
             '<div class="ui-soft-sdr-buttons">' +
@@ -3834,17 +3812,19 @@ function soft_sdr_html()
       '<div class="ui-admin-control-fields">' +
          soft_sdr_field('id-soft-sdr-SOFT_IQ_SRC', 'IQ Source',
             soft_sdr_select('SOFT_IQ_SRC', [
-               ['auto', 'auto (SDRplay → TCP → Synth)'],
+               ['auto', 'auto (SDRplay → RX-888 MkII → RTL-SDR → TCP → Synth)'],
+               ['rx888', 'rx888 (RX-888 MkII USB 3.0 · 0–32 MHz HF)'],
                ['sdrplay', 'sdrplay (API v3)'],
+               ['rtlsdr', 'rtlsdr (RTL2832U / Blog V3 & V4)'],
                ['tcp', 'tcp (GNU Radio / SoapySDR)'],
                ['synth', 'synth (Built-in Sandbox)']
-            ]), 'Режим выбора источника IQ') +
+            ]), 'Режим выбора источника сигнала') +
          soft_sdr_field('id-soft-sdr-WEBSDR_HARNESS_PORT', 'Web UI Port',
             soft_sdr_input('WEBSDR_HARNESS_PORT', '8073', 'number'), 'HTTP / WebSocket порт сервера') +
          soft_sdr_field('id-soft-sdr-SOFT_IQ_CF', 'Center Frequency (Hz)',
             soft_sdr_input('SOFT_IQ_CF', '8000000', 'number'), 'Центральная частота, Гц (напр. 8000000 = 8 МГц)') +
          soft_sdr_field('id-soft-sdr-SOFT_IQ_SR', 'Sample Rate (Hz)',
-            soft_sdr_input('SOFT_IQ_SR', '10000000', 'number'), 'Дискретизация, Гц (48000 .. 10000000)') +
+            soft_sdr_input('SOFT_IQ_SR', '10000000', 'number'), 'SDRplay: до 10 MSPS · RTL-SDR: до 3.2 MSPS') +
          soft_sdr_field('id-soft-sdr-SOFT_IQ_RX_CHANS', 'RX Audio Channels',
             soft_sdr_input('SOFT_IQ_RX_CHANS', '100', 'number'), 'Макс. аудио-слотов (1..128)') +
          soft_sdr_field('id-soft-sdr-SOFT_IQ_WF_CHANS', 'Waterfall Channels',
@@ -3852,10 +3832,10 @@ function soft_sdr_html()
       '</div>' +
       '<div class="ui-soft-sdr-presets">' +
          '<span class="ui-label">Presets:</span>' +
-         '<button type="button" class="w3-btn ui-button" onclick="soft_sdr_preset(5000000, 10000000)">0–10 МГц (10 MSPS)</button>' +
-         '<button type="button" class="w3-btn ui-button" onclick="soft_sdr_preset(8000000, 10000000)">3–13 МГц (10 MSPS)</button>' +
-         '<button type="button" class="w3-btn ui-button" onclick="soft_sdr_preset(7100000, 2000000)">40m (2 MSPS)</button>' +
-         '<button type="button" class="w3-btn ui-button" onclick="soft_sdr_preset(14100000, 2000000)">20m (2 MSPS)</button>' +
+         '<button type="button" class="w3-btn ui-button" onclick="soft_sdr_preset(5000000, 10000000)">0–10 МГц (10M)</button>' +
+         '<button type="button" class="w3-btn ui-button" onclick="soft_sdr_preset(8000000, 10000000)">3–13 МГц (10M)</button>' +
+         '<button type="button" class="w3-btn ui-button" onclick="soft_sdr_preset(7100000, 2400000)">RTL-SDR HF 40m (2.4M)</button>' +
+         '<button type="button" class="w3-btn ui-button" onclick="soft_sdr_preset(14100000, 2048000)">RTL-SDR 20m (2.048M)</button>' +
          '<button type="button" class="w3-btn ui-button" onclick="soft_sdr_preset(9995000, 48000)">TCP 48 kSPS</button>' +
       '</div>';
 
@@ -3908,6 +3888,55 @@ function soft_sdr_html()
             soft_sdr_input('SDRPLAY_SERIAL', 'auto', 'text'), 'Пусто = первое найденное устройство') +
       '</div>';
 
+   var rx888_body =
+      '<div class="ui-admin-control-fields">' +
+         soft_sdr_field('id-soft-sdr-RX888_SR', 'ADC Sample Rate (Real HF)',
+            soft_sdr_select('RX888_SR', [
+               ['64000000', '64 MSPS (0–32 MHz — full HF band)'],
+               ['64800000', '64.8 MSPS (0–32.4 MHz — exact 27M XTAL)'],
+               ['32000000', '32 MSPS (0–16 MHz — lower CPU/USB)'],
+               ['16000000', '16 MSPS (0–8 MHz)']
+            ]), 'Частота прямого 16-бит АЦП LTC2208') +
+         soft_sdr_field('id-soft-sdr-RX888_ATT', 'DAT-31 RF Attenuator (dB)',
+            soft_sdr_input('RX888_ATT', '0', 'number'), '0..31.5 дБ (шаг 0.5 дБ)') +
+         soft_sdr_field('id-soft-sdr-RX888_GAIN', 'AD8370 VGA Gain (dB)',
+            soft_sdr_input('RX888_GAIN', '10', 'number'), '-11..+34 дБ (оптимум 10..20 дБ)') +
+         soft_sdr_field('id-soft-sdr-RX888_PGA', 'Front-End PGA',
+            soft_sdr_select('RX888_PGA', [['1', 'On'], ['0', 'Off']]), 'Предусилитель тракта АЦП') +
+         soft_sdr_field('id-soft-sdr-RX888_DITHER', 'ADC Dither',
+            soft_sdr_select('RX888_DITHER', [['1', 'On (higher SFDR)'], ['0', 'Off']]), 'Дизеринг LTC2208 против спуров') +
+         soft_sdr_field('id-soft-sdr-RX888_RAND', 'ADC Randomizer',
+            soft_sdr_select('RX888_RAND', [['1', 'On'], ['0', 'Off']]), 'Скремблирование шины данных АЦП') +
+         soft_sdr_field('id-soft-sdr-RX888_BIAS_HF', 'HF Bias-T Power',
+            soft_sdr_select('RX888_BIAS_HF', [['0', 'Off'], ['1', 'On']]), 'Питание активной КВ-антенны по кабелю') +
+         soft_sdr_field('id-soft-sdr-RX888_FIRMWARE', 'FX3 Firmware Image',
+            soft_sdr_input('RX888_FIRMWARE', 'SDDC_FX3.img', 'text'), 'Авто-загрузка в RAM FX3 (04b4:00f3 → 00f1)') +
+         soft_sdr_field('id-soft-sdr-RX888_SERIAL', 'Device Serial (optional)',
+            soft_sdr_input('RX888_SERIAL', 'auto', 'text'), 'Пусто = первый найденный RX-888 MkII') +
+      '</div>';
+
+   var rtlsdr_body =
+      '<div class="ui-admin-control-fields">' +
+         soft_sdr_field('id-soft-sdr-RTLSDR_INDEX', 'Device Index',
+            soft_sdr_input('RTLSDR_INDEX', '0', 'number'), 'Индекс USB-донгла (0 = первый)') +
+         soft_sdr_field('id-soft-sdr-RTLSDR_GAIN', 'Tuner Gain (auto or dB)',
+            soft_sdr_input('RTLSDR_GAIN', 'auto', 'text'), 'auto или ручное в дБ (напр. 29.7, 36.4, 49.6)') +
+         soft_sdr_field('id-soft-sdr-RTLSDR_DIRECT', 'Direct Sampling Mode',
+            soft_sdr_select('RTLSDR_DIRECT', [
+               ['0', '0 — Quadrature (V4 / Upconverter / VHF)'],
+               ['1', '1 — Direct I-branch'],
+               ['2', '2 — Direct Q-branch (HF on Blog V3)']
+            ]), 'Для КВ на RTL-SDR Blog V3 выбери Q-branch; для V4 оставь 0') +
+         soft_sdr_field('id-soft-sdr-RTLSDR_AGC', 'RTL2832U Digital AGC',
+            soft_sdr_select('RTLSDR_AGC', [['0', 'Off (stable waterfall)'], ['1', 'On']]), 'Цифровая АРУ чипа RTL2832U') +
+         soft_sdr_field('id-soft-sdr-RTLSDR_PPM', 'Frequency Correction (ppm)',
+            soft_sdr_input('RTLSDR_PPM', '0', 'number'), 'Коррекция кварца в ppm') +
+         soft_sdr_field('id-soft-sdr-RTLSDR_BIAST', 'Bias-T Power (4.5V)',
+            soft_sdr_select('RTLSDR_BIAST', [['0', 'Off'], ['1', 'On']]), 'Питание МШУ (RTL-SDR Blog V3/V4)') +
+         soft_sdr_field('id-soft-sdr-RTLSDR_SERIAL', 'Device Serial (optional)',
+            soft_sdr_input('RTLSDR_SERIAL', 'auto', 'text'), 'Пусто = выбрать по индексу') +
+      '</div>';
+
    var dsp_body =
       '<div class="ui-admin-control-fields">' +
          soft_sdr_field('id-soft-sdr-SOFT_WF_PYRAMID', 'Shared Per-Zoom FFT',
@@ -3945,14 +3974,20 @@ function soft_sdr_html()
    var s =
       '<div id="id-soft-sdr-form" class="ui-admin-soft-sdr">' +
          admin_page_header('HARDWARE & SOFT-FPGA', 'SDR & Hardware',
-            'Configure SDRplay API v3, IQ source, frequency range, shared waterfall FFT and TCP stream.') +
+            'Configure RX-888 MkII, SDRplay API v3, RTL-SDR, IQ source, frequency range, shared waterfall FFT and TCP stream.') +
          '<div class="ui-admin-section-grid">' +
             admin_section('Configuration & apply',
-               'Save settings to svo888.conf and restart the server when ready',
+               'Save settings to opensdr.conf and restart the server when ready',
                actions_body, 'ui-admin-section-wide') +
             admin_section('IQ Source & Band',
                'Источник сигнала, центральная частота, полоса и слоты',
                source_body) +
+            admin_section('RX-888 MkII (USB 3.0 Direct ADC 0–32 MHz)',
+               '16-бит АЦП LTC2208, DAT-31 аттенюатор, AD8370 VGA, dither/rand и прошивка FX3',
+               rx888_body) +
+            admin_section('RTL-SDR (RTL2832U / Blog V3 & V4)',
+               'Индекс устройства, усиление, Direct Sampling для КВ, PPM и Bias-T',
+               rtlsdr_body) +
             admin_section('SDRplay API v3 (RSP1 / MSI.SDR)',
                'Усиление, фильтр IF, USB-режим и антенна',
                sdrplay_body) +
@@ -4022,7 +4057,7 @@ function soft_sdr_save(do_restart)
       return;
    }
    soft_sdr_state.pending_restart = !!do_restart;
-   if (st) st.innerHTML = 'Сохранение <code>svo888.conf</code> (' + lines.length + ' параметров)...';
+   if (st) st.innerHTML = 'Сохранение <code>opensdr.conf</code> (' + lines.length + ' параметров)...';
    ext_send('ADM soft_sdr_save=' + encodeURIComponent(lines.join('\n')));
 }
 
@@ -4035,7 +4070,7 @@ function soft_sdr_saved_cb(res)
          if (st) st.innerHTML = '<span class="w3-text-green">Сохранено! Перезапуск сервера...</span>';
          admin_restart_now_cb();
       } else {
-         if (st) st.innerHTML = '<span class="w3-text-green">Сохранено в <code>svo888.conf</code>!</span> Нажми <b>Save &amp; Restart</b> или Restart в шапке для применения.';
+         if (st) st.innerHTML = '<span class="w3-text-green">Сохранено в <code>opensdr.conf</code>!</span> Нажми <b>Save &amp; Restart</b> или Restart в шапке для применения.';
          w3_restart_cb();
          soft_sdr_focus();
       }
@@ -4070,13 +4105,12 @@ function admin_draw(sdr_mode)
       w3_nav(admin_colors[ci++ % admin_colors.length], 'Network', 'network', 'admin_nav') +
       (sdr_mode? w3_nav(admin_colors[ci++ % admin_colors.length], 'GPS', 'gps', 'admin_nav') : '') +
       w3_nav(admin_colors[ci++ % admin_colors.length], 'Log', 'log', 'admin_nav') +
-      w3_nav(admin_colors[ci++ % admin_colors.length], 'Console', 'console', 'admin_nav') +
       (sdr_mode? w3_nav(admin_colors[ci++ % admin_colors.length], 'Extensions', 'extensions', 'admin_nav') : '') +
       w3_nav(admin_colors[ci++ % admin_colors.length], 'Security', 'security', 'admin_nav');
 
 	ael.innerHTML =
 		w3_div('id-admin-header-container',
-			'<header class="ui-admin-titlebar"><div><span>СВО-888</span><h1>Administration</h1></div>' +
+			'<header class="ui-admin-titlebar"><div><span>OpenSDR</span><h1>Administration</h1></div>' +
 			   '<div class="ui-admin-titlebar-actions">' +
 			      '<div class="ui-admin-titlebar-status">Receiver configuration</div>' +
 			      '<div id="id-admin-theme-actions"></div>' +
@@ -4091,13 +4125,13 @@ function admin_draw(sdr_mode)
 			
 			w3_divs('id-restart w3-hide ui-admin-notice/w3-valign',
 				'<header class="w3-show-inline-block ui-status ui-status-danger"><h5>Restart required for changes to take effect</h5></header>' +
-				w3_div('w3-show-inline-block', w3_button('w3-green w3-margin-L-16', 'СВО-888 server restart', 'admin_restart_now_cb')) +
+				w3_div('w3-show-inline-block', w3_button('w3-green w3-margin-L-16', 'OpenSDR server restart', 'admin_restart_now_cb')) +
 				w3_div('w3-show-inline-block', w3_button('w3-yellow w3-margin-L-16', 'Cancel', 'admin_restart_cancel_cb'))
 			) +
 			
 			w3_divs('id-reboot w3-hide ui-admin-notice/w3-valign',
 				'<header class="w3-show-inline-block ui-status ui-status-danger"><h5>Reboot required for changes to take effect</h5></header>' +
-				w3_div('w3-show-inline-block', w3_button('w3-green w3-margin-L-16', 'СВО-888 reboot', 'admin_reboot_now_cb')) +
+				w3_div('w3-show-inline-block', w3_button('w3-green w3-margin-L-16', 'OpenSDR reboot', 'admin_reboot_now_cb')) +
 				w3_div('w3-show-inline-block', w3_button('w3-yellow w3-margin-L-16', 'Cancel', 'admin_reboot_cancel_cb'))
 			) +
 			
@@ -4106,7 +4140,7 @@ function admin_draw(sdr_mode)
 			) +
 
 			w3_div('id-build-reboot w3-valign w3-hide ui-admin-notice',
-				'<header class="ui-status ui-status-danger"><h5>СВО-888 will reboot after build</h5></header>'
+				'<header class="ui-status ui-status-danger"><h5>OpenSDR will reboot after build</h5></header>'
 			) +
 
 			w3_div('id-admin-closed w3-valign w3-hide ui-admin-notice',
@@ -4137,7 +4171,6 @@ function admin_draw(sdr_mode)
 		network_html() +
 		(sdr_mode? gps_html() : '') +
 		log_html() +
-		console_html() +
 		(sdr_mode? extensions_html() : '') +
 		security_html();
 
@@ -4145,7 +4178,7 @@ function admin_draw(sdr_mode)
 	ael.classList.add('ui-admin-shell');
 	[
 	   'status', 'soft_sdr', 'usage', 'control', 'connect', 'config', 'webpage', 'sdr_hu', 'dx',
-	   'update', 'network', 'gps', 'log', 'console', 'extensions', 'security'
+	   'update', 'network', 'gps', 'log', 'extensions', 'security'
 	].forEach(function(id) {
 	   var section = w3_el(id);
 	   if (!section) return;
@@ -4232,7 +4265,7 @@ function admin_update(p)
 	
 	// rx.rx-888.com registration status
 	if (adm.kiwisdr_com_register && admin.reg_status.kiwisdr_com != undefined && admin.reg_status.kiwisdr_com != '') {
-	   w3_innerHTML('id-kiwisdr_com-reg-status', 'СВО-888 public list registration: successful');
+	   w3_innerHTML('id-kiwisdr_com-reg-status', 'OpenSDR public list registration: successful');
 	}
 	
 	// GPS has had a solution, show buttons
@@ -4545,7 +4578,7 @@ function w3_reboot_cb()
 function admin_restart_now_cb()
 {
 	ext_send('SET restart');
-	wait_then_reload_page(10, 'Restarting СВО-888 server');
+	wait_then_reload_page(10, 'Restarting OpenSDR server');
 }
 
 function admin_restart_cancel_cb()
@@ -4557,7 +4590,7 @@ function admin_restart_cancel_cb()
 function admin_reboot_now_cb()
 {
 	ext_send('SET reboot');
-	wait_then_reload_page(45, 'Rebooting СВО-888');
+	wait_then_reload_page(45, 'Rebooting OpenSDR');
 }
 
 function admin_reboot_cancel_cb()

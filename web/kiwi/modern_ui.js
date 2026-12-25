@@ -1,4 +1,4 @@
-// Copyright (c) 2026 СВО-888 / WEB-888 contributors
+// Copyright (c) 2026 OpenSDR contributors
 
 var modern_ui = {
    storage_key: 'web888_ui_theme',
