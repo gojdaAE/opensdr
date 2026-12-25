@@ -866,6 +866,7 @@ void services_start() {
     kiwi.allow_admin_conns = true;
     lprintf("native harness: external services disabled (local IP=%s /%d mask=0x%08x)\n",
             net.ip_pvt ? net.ip_pvt : "none", net.nm_bits, net.netmask4);
+    SNR_meas_tid = CreateTaskF(SNR_meas_task, 0, SERVICES_PRIORITY, CTF_NO_LOG);
     const char* automatic = getenv("WEBSDR_UPDATE_AUTOMATIC");
     if (automatic != NULL && strcmp(automatic, "1") == 0)
         update_start();
