@@ -22,8 +22,11 @@ endif(NOT CMAKE_BUILD_TYPE)
 set(CMAKE_CXX_STANDARD 11)
 
 if(WIN32)
+    set(ENABLE_ACARS OFF)
     add_compile_definitions(_GNU_SOURCE __USE_MINGW_ANSI_STDIO=1 FD_SETSIZE=1024)
     add_compile_options(-include "${UPSTREAM_DIR}/win32/include/win32_posix.h")
+else()
+    add_compile_definitions(_GNU_SOURCE)
 endif()
 
 set(CMAKE_CXX_FLAGS "-Wall -fsingle-precision-constant -ffast-math -pthread")
