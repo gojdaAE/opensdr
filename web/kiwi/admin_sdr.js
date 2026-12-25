@@ -832,13 +832,61 @@ function webpage_html()
 		) +
 		'<hr>';
 
+	var s4 =
+		'<hr>' +
+		w3_half('w3-margin-bottom w3-restart', 'w3-container',
+			w3_input('', 'Name', 'rx_name', '', 'w3_string_set_cfg_cb'),
+			w3_input('', 'Location', 'rx_location', '', 'w3_string_set_cfg_cb')
+		) +
+
+		w3_half('w3-margin-bottom w3-restart', 'w3-container',
+			w3_input('', 'Admin email', 'admin_email', '', 'w3_string_set_cfg_cb'),
+			w3_input('', 'Antenna', 'rx_antenna', '', 'w3_string_set_cfg_cb')
+		) +
+
+		w3_third('w3-margin-bottom w3-restart', 'w3-container',
+			w3_input('', w3_label('w3-bold', 'Grid square (4/6 char) ') +
+				w3_div('id-public-grid-check cl-admin-check w3-show-inline-block w3-green w3-btn w3-round-large w3-margin-B-2'),
+				'rx_grid', '', 'sdr_hu_input_grid'
+			),
+			w3_div('',
+            w3_input('', w3_label('w3-bold', 'Location (lat, lon) ') +
+               w3_div('id-public-gps-check cl-admin-check w3-show-inline-block w3-green w3-btn w3-round-large w3-margin-B-2'),
+               'rx_gps', '', 'public_check_gps_cb'
+            ),
+				w3_div('w3-text-black', 'Format: (nn.nnnnnn, nn.nnnnnn)')
+			),
+			w3_input_get('', 'Altitude (ASL meters)', 'rx_asl', 'admin_int_cb')
+		) +
+
+		'<hr>' +
+		w3_half('w3-margin-bottom', 'w3-container',
+         w3_switch_label('w3-label-inline w3-label-left', 'Display owner/admin email link on the main page?',
+            'Yes', 'No', 'contact_admin', cfg.contact_admin, 'admin_radio_YN_cb'),
+		   ''
+		) +
+
+		'<hr>' +
+		w3_half('w3-margin-bottom', 'w3-container',
+		   w3_div('',
+            w3_input_get('', 'Coverage frequency low (kHz)', 'sdr_hu_lo_kHz', 'admin_int_cb'),
+				w3_div('w3-text-black',
+				   'Frequency coverage range reported in receiver status metadata (e.g. 0 to 30000 kHz).'
+				)
+			),
+         w3_input_get('', 'Coverage frequency high (kHz)', 'sdr_hu_hi_kHz', 'admin_int_cb')
+      ) +
+      '<hr>';
+
    var content =
       admin_page_header('PRESENTATION', 'Receiver webpage',
-         'Customize the public identity, location, imagery and browser metadata shown to listeners.') +
+         'Customize the public identity, station metadata, contact link, imagery and browser markup shown to listeners.') +
       '<div class="ui-admin-section-grid">' +
          admin_section('Titles & messages', 'Top-bar identity, owner information and listener status text', s1,
             'ui-admin-section-wide') +
          admin_section('Location & station photo', 'Map metadata and the image presented on the receiver page', s2,
+            'ui-admin-section-wide') +
+         admin_section('Station metadata & contact', 'Station name, antenna, coordinates, coverage and owner email link', s4,
             'ui-admin-section-wide') +
          admin_section('Delivery & custom markup', 'Browser caching and optional HTML head additions', s3,
             'ui-admin-section-wide') +
@@ -986,6 +1034,17 @@ function webpage_focus()
 
 	webpage_update_check_grid();
 	webpage_update_check_map();
+
+	admin_set_decoded_value('rx_name');
+	admin_set_decoded_value('rx_location');
+	admin_set_decoded_value('rx_grid');
+	admin_set_decoded_value('rx_gps');
+	admin_set_decoded_value('rx_antenna');
+	admin_set_decoded_value('admin_email');
+	var rx_loc_gps = kiwi_decodeURIComponent('rx_gps', ext_get_cfg_param('rx_gps'));
+	public_check_gps_cb('rx_gps', rx_loc_gps, /* first */ true);
+	public_update_check_grid();
+	public_update_check_map();
 
 	// get updates while the webpage tab is selected
 	admin_update_start();

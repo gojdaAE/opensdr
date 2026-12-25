@@ -191,9 +191,8 @@ function status_html()
             '<div class="ui-admin-status-policy">' +
                w3_inline('', w3_icon('id-rst-comm',  'fa-square', 16, 'grey'), w3_text('', 'Community DX database download')) +
                w3_inline('', w3_icon('id-rst-swupd', 'fa-square', 16, 'grey'), w3_text('', 'Automatic software installation')) +
-               w3_inline('', w3_icon('id-rst-ipbl',  'fa-square', 16, 'grey'), w3_text('', 'IP blacklist download')) +
             '</div>' +
-            '<p class="ui-admin-status-note">A colored indicator means that restart source is enabled. Disable all three to prevent automatic maintenance restarts.</p>',
+            '<p class="ui-admin-status-note">A colored indicator means that restart source is enabled. Disable both to prevent automatic maintenance restarts.</p>',
             'ui-admin-status-card-wide'
          )
       ) : '';
@@ -266,7 +265,6 @@ function status_focus()
    if (admin_sdr_mode) {
       w3_colors('id-rst-comm',  'grey', 'lime', adm.dx_comm_auto_download);
       w3_colors('id-rst-swupd', 'grey', 'lime', adm.update_install);
-      w3_colors('id-rst-ipbl',  'grey', 'lime', adm.ip_blacklist_auto_download);
    }
 
    if (kiwi.test_cfg_save_seq) {
@@ -1108,7 +1106,7 @@ function connect_DUC_status_cb(status)
 		default:  s = 'DUC internal error: '+ status; break;
 	}
 	
-	w3_el('id-net-duc-status').innerHTML = s;
+	w3_innerHTML('id-net-duc-status', s);
 }
 
 
@@ -1550,53 +1548,7 @@ var network = {
 
 function network_html()
 {
-   // check for interference between simultaneous cfg/admcfg saves
-   //ext_set_cfg_param('cfg.snr_local_time', true, EXT_SAVE)
-   //ext_set_cfg_param('adm.ip_blacklist_auto_download', false, EXT_SAVE)
-   
-   if (!isDefined(adm.ip_address)) {
-      console.log('network_html: adm.ip_address is undefined? -- initializing');
-      adm.ip_address = {};
-      adm.ip_address.use_static = false;
-      adm.ip_address.ip = '';
-      adm.ip_address.netmask = '';
-      adm.ip_address.gateway = '';
-      adm.ip_address.dns1 = '';
-      adm.ip_address.dns2 = '';
-   }
-
-   network.ip_blacklist_file = 'http://'+ network.ip_blacklist_file_base;
-   network.ip_blacklist_file_SSL = kiwi_SSL() + network.ip_blacklist_file_base;
-   network.ip_blacklist_file_SSL_mtime = kiwi_SSL() + network.ip_blacklist_file_base +'.mtime';
-
-   var commit_use_static = ext_get_cfg_param('adm.ip_address.commit_use_static');
-   console.log('commit_use_static='+ commit_use_static);
-   
-   // on reload use last committed value in case commit transaction never completed
-   if (isNoArg(commit_use_static))
-      commit_use_static = false;    // default to DHCP if there has never been a commit
-   
-   // if commit value differs from current setting the update must have failed -- fix it
-   if (adm.ip_address.use_static != commit_use_static) {
-      ext_set_cfg_param('adm.ip_address.use_static', commit_use_static, EXT_SAVE)
-      w3_switch_set_value('adm.ip_address.use_static', commit_use_static? w3_SWITCH_NO_IDX : w3_SWITCH_YES_IDX);
-   }
-   
-   // check once per admin page load
-   if (network.ip_blacklist_check_mtime) {
-      network.ip_blacklist_double_fault = false;
-      //kiwi_ajax(network.ip_blacklist_file_SSL_mtime, 'network_blacklist_mtime_cb', 0, -2000);
-      kiwi_ajax(network.ip_blacklist_file_SSL_mtime, 'network_blacklist_mtime_cb', 0, 10000);
-      network.ip_blacklist_check_mtime = false;
-   }
-
 	var s1 =
-		w3_div('id-net-auto-nat-msg w3-valign w3-hide') +
-
-		w3_div('id-net-need-update w3-valign w3-margin-T-8 w3-hide',
-			w3_button('w3-yellow', 'Are you sure? Click to update interface DHCP/static IP configuration', 'network_dhcp_static_update_cb')
-		) +
-
 		'<hr>' +
 		w3_div('id-net-reboot w3-container',
 			w3_inline('w3-halign-space-between w3-margin-bottom w3-text-teal/',
@@ -1607,71 +1559,18 @@ function network_html()
 				w3_divs('id-net-ssl-vis w3-hide/ w3-center w3-restart',
 					w3_switch_label_get_param('id-net-ssl w3-center', 'Enable HTTPS/SSL on<br>network connections?',
 					   'Yes', 'No', 'adm.use_ssl', true, false, 'network_use_ssl_cb')
-				),
-				w3_switch_label('w3-center', 'Auto add NAT rule<br>on firewall / router?', 'Yes', 'No', 'adm.auto_add_nat', adm.auto_add_nat, 'network_auto_nat_cb'),
-            w3_switch_label_get_param('w3-center', 'IP address<br>(only static IPv4 for now)',
-               'DHCP', 'Static', 'adm.ip_address.use_static', 0, false, 'network_use_static_cb'),
-            w3_switch_label_get_param('id-wifi-mode w3-center w3-restart', 'USB WIFI Dongle Mode',
-               'AP', 'Client', 'adm.wifi_mode', 0, 1, 'admin_int_cb'),
-
-            w3_divs('w3-valign w3-flex-col w3-restart/w3-tspace-6',
-               w3_input_get('', 'SSID', 'adm.wifi_ssid', 'w3_string_set_cfg_cb'),
-               w3_input_get('w3-encrypted', 'Wifi Password', 'adm.wifi_password', 'w3_string_set_cfg_cb')
-            )
+				)
 			),
 			w3_div('id-net-ssl-container w3-restart w3-hide',
             w3_inline('w3-halign-space-between w3-margin-bottom w3-text-teal/',
                w3_input_get('', 'Local port (HTTP)', 'adm.port_http_local', 'admin_int_cb')
             )
-         ),
-			
-			w3_div('id-net-static w3-hide',
-			   w3_div('',
-               w3_third('w3-margin-B-8 w3-text-teal', 'w3-container',
-                  w3_input_get('', 'IP address (n.n.n.n where n = 0..255)', 'adm.ip_address.ip', 'network_ip_address_cb', ''),
-                  w3_input_get('', 'Netmask (n.n.n.n where n = 0..255)', 'adm.ip_address.netmask', 'network_netmask_cb', ''),
-                  w3_input_get('', 'Gateway (n.n.n.n where n = 0..255)', 'adm.ip_address.gateway', 'network_gw_address_cb', '')
-               ),
-               w3_third('w3-margin-B-8 w3-text-teal', 'w3-container',
-                  w3_div('id-network-check-ip w3-green'),
-                  w3_div('id-network-check-nm w3-green'),
-                  w3_div('id-network-check-gw w3-green')
-               ),
-               w3_third('w3-valign w3-margin-bottom w3-text-teal', 'w3-container',
-                  w3_input_get('', 'DNS-1 (n.n.n.n where n = 0..255)', 'adm.ip_address.dns1', 'net_set_dns_cb', ''),
-                  w3_input_get('', 'DNS-2 (n.n.n.n where n = 0..255)', 'adm.ip_address.dns2', 'net_set_dns_cb', ''),
-                  w3_div('',
-                     w3_label('', '<br>') +     // makes the w3-valign above work for button below
-                     w3_button('w3-show-inline w3-aqua', 'Use well-known public DNS servers', 'net_public_dns_cb')
-                  )
-               )
-            ),
-            w3_text('w3-margin-left w3-text-black', 'If DNS fields are blank the DNS servers specified by your router\'s DHCP will be used.')
-			)
+         )
 		);
 	
 	var s2 =
 		'<hr>' +
-		w3_half('w3-container', '',
-         w3_div('',
-            w3_div('', 
-               w3_label('w3-show-inline w3-bold w3-text-teal', 'Check if your external router port is open:') +
-               w3_button('w3-show-inline w3-aqua|margin-left:10px', 'Check port open', 'net_port_open_cb')
-            ),
-            'Does external site successfully connect to your SDR using these URLs?<br>' +
-            'If both respond "NO" then check the NAT port mapping on your router.<br>' +
-            'If first responds "NO" and second "YES" then domain name of the first<br>' +
-            'isn\'t resolving to the ip address of the second. Check DNS.',
-            w3_div('', 
-               w3_label('id-net-check-port-dom-q w3-show-inline-block w3-margin-LR-16 w3-text-teal') +
-               w3_div('id-net-check-port-dom-s w3-show-inline-block w3-text-black w3-background-pale-aqua')
-            ),
-            w3_div('', 
-               w3_label('id-net-check-port-ip-q w3-show-inline-block w3-margin-LR-16 w3-text-teal') +
-               w3_div('id-net-check-port-ip-s w3-show-inline-block w3-text-black w3-background-pale-aqua')
-            )
-            ), w3_div('id-net-config w3-container')
-      );
+		w3_div('id-net-config w3-container');
 
       var s3 = '<hr>' +
       w3_third('w3-container w3-text-teal', 'w3-container',
@@ -1696,49 +1595,20 @@ function network_html()
             w3_div('',
                w3_text('w3-bold w3-text-teal', 'IP address blacklist'),
                w3_text('w3-text-black w3-show-block',
-                  'IP addresses/ranges listed here are<br>' +
-                  'blocked from accessing your SDR. <br>' +
-                  'Use CIDR notation for ranges, e.g.<br>' +
-                  '"ip/24" is netmask "255.255.255.0".<br>'
+                  'IP addresses/ranges listed here are blocked from accessing your SDR.<br>' +
+                  'Use CIDR notation for ranges, e.g. "1.2.3.0/24" is netmask "255.255.255.0".'
                )
             ),
-            
-            w3_divs('/w3-center w3-tspace-8',
-                  w3_div('',
-                     w3_div('w3-margin-T-16', '<b>Download IP address blacklist?</b>'),
-                     w3_text('id-ip-blacklist-new w3-text-red w3-hide', 'New blacklist available'),
-                     w3_inline('w3-valign w3-halign-space-evenly w3-margin-T-10/',
-                        w3_button('id-ip-blacklist-download w3-aqua', 'Download', 'network_download_button_cb'),
-                        w3_button('w3-aqua', 'Clear', 'network_download_clear_cb')
-                     )
-                  )
-               ,
-               w3_text('w3-text-black w3-center',
-                  'Downloads a standard blacklist definition from<br>' +
-                  w3_link('w3-link-darker-color', network.ip_blacklist_file, 'rx-888.com') +
-                  '. A local, writeable blacklist<br>can be entered below.'
-               )
-            ),
-            
-            w3_switch_label('w3-center w3-margin-B-24', 'Automatically download<br>IP blacklist?',
-               'Yes', 'No', 'adm.ip_blacklist_auto_download', adm.ip_blacklist_auto_download, 'admin_radio_YN_cb'),
-            
             w3_switch_label('w3-center w3-margin-B-24', 'Prevent multiple connections<br>from the same IP address?',
                'Yes', 'No', 'adm.no_dup_ip', adm.no_dup_ip, 'admin_radio_YN_cb')
          ),
-         
          
          w3_inline('w3-valign w3-margin-top/', 
             w3_text('w3-text-teal', 'Blacklist status:'),
             w3_div('id-ip-blacklist-status w3-margin-left w3-text-black w3-background-pale-aqua', '')
          ),
          
-         w3_textarea_get_param('w3-margin-T-16//w3-light-grey|width:100%|readonly',
-            'Downloaded blacklist (read-only)',
-            'adm.ip_blacklist', 8, 100, '', ''
-         ),
-         
-         w3_textarea_get_param('w3-margin-T-32//w3-input-any-change|width:100%',
+         w3_textarea_get_param('w3-margin-T-16//w3-input-any-change|width:100%',
             w3_div('w3-flex',
                w3_text('w3-bold  w3-text-teal', 'Local blacklist (writeable)'),
                w3_text('w3-text-black w3-margin-left',
@@ -1754,14 +1624,14 @@ function network_html()
 
    var content =
       admin_page_header('CONNECTIVITY', 'Network',
-         'Configure receiver addressing, external reachability and network access controls.') +
+         'Configure receiver ports, active network interface, MQTT and IP access controls.') +
       '<div class="ui-admin-section-grid">' +
-         admin_section('Interface & addressing', 'Ports, NAT, Wi-Fi, DHCP and static IP settings', s1,
+         admin_section('Ports', 'Configure internal and external listening ports', s1,
             'ui-admin-section-wide') +
-         admin_section('Reachability', 'Inspect the active interface and test public access', s2,
+         admin_section('Active interface', 'Detected local network addressing', s2,
             'ui-admin-section-wide') +
          admin_section('MQTT', 'Publish receiver information to an MQTT broker', s3) +
-         admin_section('Access controls', 'Manage duplicate connections and IP blacklists', s4,
+         admin_section('Access controls', 'Manage duplicate connections and local IP blacklist', s4,
             'ui-admin-section-wide') +
       '</div>';
 	return w3_div('id-network w3-hide ui-admin-network', content);
@@ -2074,10 +1944,7 @@ function network_port_open_init()
 
 function network_focus()
 {
-   network_static_init();
-	network_port_open_init();
 	network_ssl_container_init();
-	network.status_interval = kiwi_setInterval(network_auto_nat_status_poll, 2000);
 }
 
 function network_blur()
@@ -2103,6 +1970,7 @@ function network_auto_nat_cb(path, idx, first)
 function network_check_port_status_cb(status)
 {
    console.log('network_check_port_status_cb status='+ status.toHex());
+   if (!w3_el('id-net-check-port-dom-s')) return;
    if (status < 0) {
       w3_el('id-net-check-port-dom-s').innerHTML = 'Error checking port status';
       w3_el('id-net-check-port-ip-s').innerHTML = 'Error checking port status';
@@ -4125,14 +3993,12 @@ function admin_draw(sdr_mode)
       w3_nav(admin_colors[ci++ % admin_colors.length], 'Status', 'status', 'admin_nav') +
       w3_nav(admin_colors[ci++ % admin_colors.length], 'SDR', 'soft_sdr', 'admin_nav') +
       (sdr_mode? w3_nav(admin_colors[ci++ % admin_colors.length], 'Usage', 'usage', 'admin_nav') : '') +
-      w3_nav(admin_colors[ci++ % admin_colors.length], 'Control', 'control', 'admin_nav') +
-      w3_nav(admin_colors[ci++ % admin_colors.length], 'Connect', 'connect', 'admin_nav');
+      w3_nav(admin_colors[ci++ % admin_colors.length], 'Control', 'control', 'admin_nav');
 	if (sdr_mode)
 	   s +=
          //w3_nav(admin_colors[ci++], 'Channels', 'channels', 'admin_nav') +
          w3_nav(admin_colors[ci++ % admin_colors.length], 'Config', 'config', 'admin_nav') +
          w3_nav(admin_colors[ci++ % admin_colors.length], 'Webpage', 'webpage', 'admin_nav') +
-         w3_nav(admin_colors[ci++ % admin_colors.length], 'Public', 'sdr_hu', 'admin_nav') +
          w3_nav(admin_colors[ci++ % admin_colors.length], 'DX', 'dx', 'admin_nav');
    s += 
       w3_nav(admin_colors[ci++ % admin_colors.length], 'Update', 'update', 'admin_nav') +
@@ -4188,15 +4054,13 @@ function admin_draw(sdr_mode)
 	   s = status_html() + soft_sdr_html();
 
 	s +=
-		control_html() +
-		connect_html();
+		control_html();
 
 	if (sdr_mode)
 	   s +=
          //channels_html() +
 		   config_html() +
          webpage_html() +
-         kiwi_reg_html() +
          dx_html();
 
    s +=
@@ -4209,7 +4073,7 @@ function admin_draw(sdr_mode)
 	ael.innerHTML += s;
 	ael.classList.add('ui-admin-shell');
 	[
-	   'status', 'soft_sdr', 'usage', 'control', 'connect', 'config', 'webpage', 'sdr_hu', 'dx',
+	   'status', 'soft_sdr', 'usage', 'control', 'config', 'webpage', 'dx',
 	   'update', 'network', 'log', 'extensions', 'security'
 	].forEach(function(id) {
 	   var section = w3_el(id);
@@ -4288,16 +4152,9 @@ function admin_update_stop()
 
 function admin_update(p)
 {
-	var i;
 	var json = decodeURIComponent(p);
-	//console.log('admin_update='+ json);
    var obj = kiwi_JSON_parse('admin_update', json);
 	if (obj) admin.reg_status = obj;
-	
-	// rx.rx-888.com registration status
-	if (adm.kiwisdr_com_register && admin.reg_status.kiwisdr_com != undefined && admin.reg_status.kiwisdr_com != '') {
-	   w3_innerHTML('id-kiwisdr_com-reg-status', 'OpenSDR public list registration: successful');
-	}
 }
 
 // Process replies to our messages sent via ext_send('SET ...')
