@@ -466,7 +466,7 @@ extern "C" int getifaddrs(struct ifaddrs** ifap) {
         addrs = static_cast<PIP_ADAPTER_ADDRESSES>(malloc(bufLen));
         if (!addrs) return -1;
         ret = GetAdaptersAddresses(AF_UNSPEC,
-                                   GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
+                                   GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER | GAA_FLAG_INCLUDE_GATEWAYS,
                                    NULL, addrs, &bufLen);
     }
     if (ret != NO_ERROR) {
@@ -477,62 +477,71 @@ extern "C" int getifaddrs(struct ifaddrs** ifap) {
     struct ifaddrs* head = NULL;
     struct ifaddrs** tail = &head;
 
-    for (PIP_ADAPTER_ADDRESSES aa = addrs; aa != NULL; aa = aa->Next) {
-        if (aa->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
-        unsigned int flags = 0;
-        if (aa->OperStatus == IfOperStatusUp) {
-            flags |= IFF_UP | IFF_RUNNING;
-        }
+    // Two passes: first emit adapters with a default gateway (real LAN/Wi-Fi),
+    // then remaining adapters (VMware/WSL/virtual NICs) so find_local_IPs() picks real LAN first.
+    for (int pass = 0; pass < 2; pass++) {
+        for (PIP_ADAPTER_ADDRESSES aa = addrs; aa != NULL; aa = aa->Next) {
+            if (aa->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
+            bool has_gw = (aa->FirstGatewayAddress != NULL);
+            if ((pass == 0) != has_gw) continue;
 
-        char ifname[128];
-        if (aa->FriendlyName && aa->FriendlyName[0]) {
-            WideCharToMultiByte(CP_UTF8, 0, aa->FriendlyName, -1, ifname, sizeof(ifname), NULL, NULL);
-        } else if (aa->AdapterName) {
-            snprintf(ifname, sizeof(ifname), "%s", aa->AdapterName);
-        } else {
-            snprintf(ifname, sizeof(ifname), "eth0");
-        }
-
-        for (PIP_ADAPTER_UNICAST_ADDRESS ua = aa->FirstUnicastAddress; ua != NULL; ua = ua->Next) {
-            if (!ua->Address.lpSockaddr) continue;
-            int fam = ua->Address.lpSockaddr->sa_family;
-            if (fam != AF_INET && fam != AF_INET6) continue;
-
-            struct ifaddrs* node = static_cast<struct ifaddrs*>(calloc(1, sizeof(struct ifaddrs)));
-            if (!node) continue;
-
-            node->ifa_name = strdup(ifname);
-            node->ifa_flags = flags;
-
-            if (fam == AF_INET) {
-                struct sockaddr_in* sa = static_cast<struct sockaddr_in*>(calloc(1, sizeof(struct sockaddr_in)));
-                struct sockaddr_in* nm = static_cast<struct sockaddr_in*>(calloc(1, sizeof(struct sockaddr_in)));
-                *sa = *reinterpret_cast<struct sockaddr_in*>(ua->Address.lpSockaddr);
-                nm->sin_family = AF_INET;
-                ULONG mask = 0;
-                if (ua->OnLinkPrefixLength <= 32) {
-                    mask = (ua->OnLinkPrefixLength == 0) ? 0UL : htonl(0xFFFFFFFFUL << (32 - ua->OnLinkPrefixLength));
-                }
-                nm->sin_addr.s_addr = mask;
-                node->ifa_addr = reinterpret_cast<struct sockaddr*>(sa);
-                node->ifa_netmask = reinterpret_cast<struct sockaddr*>(nm);
-            } else {
-                struct sockaddr_in6* sa6 = static_cast<struct sockaddr_in6*>(calloc(1, sizeof(struct sockaddr_in6)));
-                struct sockaddr_in6* nm6 = static_cast<struct sockaddr_in6*>(calloc(1, sizeof(struct sockaddr_in6)));
-                *sa6 = *reinterpret_cast<struct sockaddr_in6*>(ua->Address.lpSockaddr);
-                nm6->sin6_family = AF_INET6;
-                int bits = ua->OnLinkPrefixLength;
-                for (int i = 0; i < 16; i++) {
-                    if (bits >= 8) { nm6->sin6_addr.s6_addr[i] = 0xff; bits -= 8; }
-                    else if (bits > 0) { nm6->sin6_addr.s6_addr[i] = static_cast<uint8_t>(0xff << (8 - bits)); bits = 0; }
-                    else { nm6->sin6_addr.s6_addr[i] = 0; }
-                }
-                node->ifa_addr = reinterpret_cast<struct sockaddr*>(sa6);
-                node->ifa_netmask = reinterpret_cast<struct sockaddr*>(nm6);
+            unsigned int flags = 0;
+            if (aa->OperStatus == IfOperStatusUp) {
+                flags |= IFF_UP | IFF_RUNNING;
             }
 
-            *tail = node;
-            tail = &node->ifa_next;
+            char ifname[128];
+            if (aa->FriendlyName && aa->FriendlyName[0]) {
+                WideCharToMultiByte(CP_UTF8, 0, aa->FriendlyName, -1, ifname, sizeof(ifname), NULL, NULL);
+            } else if (aa->AdapterName) {
+                snprintf(ifname, sizeof(ifname), "%s", aa->AdapterName);
+            } else {
+                snprintf(ifname, sizeof(ifname), "eth0");
+            }
+
+            for (PIP_ADAPTER_UNICAST_ADDRESS ua = aa->FirstUnicastAddress; ua != NULL; ua = ua->Next) {
+                if (!ua->Address.lpSockaddr) continue;
+                int fam = ua->Address.lpSockaddr->sa_family;
+                if (fam != AF_INET && fam != AF_INET6) continue;
+                // Never emit a /0 prefix mask (would match all Internet addresses as local!)
+                if (ua->OnLinkPrefixLength == 0) continue;
+
+                struct ifaddrs* node = static_cast<struct ifaddrs*>(calloc(1, sizeof(struct ifaddrs)));
+                if (!node) continue;
+
+                node->ifa_name = strdup(ifname);
+                node->ifa_flags = flags;
+
+                if (fam == AF_INET) {
+                    struct sockaddr_in* sa = static_cast<struct sockaddr_in*>(calloc(1, sizeof(struct sockaddr_in)));
+                    struct sockaddr_in* nm = static_cast<struct sockaddr_in*>(calloc(1, sizeof(struct sockaddr_in)));
+                    *sa = *reinterpret_cast<struct sockaddr_in*>(ua->Address.lpSockaddr);
+                    nm->sin_family = AF_INET;
+                    ULONG mask = 0xFFFFFFFFUL;
+                    if (ua->OnLinkPrefixLength < 32) {
+                        mask = htonl(0xFFFFFFFFUL << (32 - ua->OnLinkPrefixLength));
+                    }
+                    nm->sin_addr.s_addr = mask;
+                    node->ifa_addr = reinterpret_cast<struct sockaddr*>(sa);
+                    node->ifa_netmask = reinterpret_cast<struct sockaddr*>(nm);
+                } else {
+                    struct sockaddr_in6* sa6 = static_cast<struct sockaddr_in6*>(calloc(1, sizeof(struct sockaddr_in6)));
+                    struct sockaddr_in6* nm6 = static_cast<struct sockaddr_in6*>(calloc(1, sizeof(struct sockaddr_in6)));
+                    *sa6 = *reinterpret_cast<struct sockaddr_in6*>(ua->Address.lpSockaddr);
+                    nm6->sin6_family = AF_INET6;
+                    int bits = ua->OnLinkPrefixLength;
+                    for (int i = 0; i < 16; i++) {
+                        if (bits >= 8) { nm6->sin6_addr.s6_addr[i] = 0xff; bits -= 8; }
+                        else if (bits > 0) { nm6->sin6_addr.s6_addr[i] = static_cast<uint8_t>(0xff << (8 - bits)); bits = 0; }
+                        else { nm6->sin6_addr.s6_addr[i] = 0; }
+                    }
+                    node->ifa_addr = reinterpret_cast<struct sockaddr*>(sa6);
+                    node->ifa_netmask = reinterpret_cast<struct sockaddr*>(nm6);
+                }
+
+                *tail = node;
+                tail = &node->ifa_next;
+            }
         }
     }
 

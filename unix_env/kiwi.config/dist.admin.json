@@ -5,7 +5,7 @@
 "admin_password":"",
 "admin_auto_login":true,
 "port":8073,
-"enable_gps":true,
+"enable_gps":false,
 "update_channel":true,
 "update_check":false,
 "update_install":false,

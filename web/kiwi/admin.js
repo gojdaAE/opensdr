@@ -198,14 +198,13 @@ function status_html()
          )
       ) : '';
 
-   var receiver_card = status_card('fa-microchip', 'Receiver', 'Build, hardware identity and uptime',
+   var receiver_card = status_card('fa-microchip', 'Receiver', 'Build, platform and uptime',
       w3_div('id-msg-config ui-admin-status-primary') +
       w3_div('id-msg-debian ui-admin-status-secondary'),
       ''
    );
 
-   var health_card = status_card('fa-heartbeat', 'Signal & timing', 'RF environment and GPS discipline',
-      w3_div('id-msg-gps ui-admin-status-row') +
+   var health_card = status_card('fa-heartbeat', 'Signal', 'RF environment and SNR',
       w3_div('id-msg-snr ui-admin-status-row'),
       ''
    );
@@ -318,19 +317,10 @@ function control_html()
             w3_div('ui-admin-control-action-copy',
                w3_div('ui-admin-control-action-title', 'Server process') +
                w3_div('ui-admin-control-action-desc',
-                  'Restart the receiver software without rebooting the operating system.')
+                  'Restart the OpenSDR server process.')
             ) +
             w3_button('ui-admin-control-action-button w3-aqua', 'Restart server',
                'control_restart_cb')
-         ) +
-         w3_div('ui-admin-control-action',
-            w3_div('ui-admin-control-action-copy',
-               w3_div('ui-admin-control-action-title', 'Receiver device') +
-               w3_div('ui-admin-control-action-desc',
-                  'Reboot the complete OpenSDR device and all receiver services.')
-            ) +
-            w3_button('ui-admin-control-action-button w3-blue', 'Reboot device',
-               'control_reboot_cb')
          )
       );
 
@@ -339,25 +329,9 @@ function control_html()
          w3_div('ui-admin-control-field w3-restart',
             w3_div('ui-admin-control-field-title', 'Receiver bandwidth') +
             w3_div('ui-admin-control-field-desc',
-               'Select the receiver sample-rate bandwidth.') +
+               'Select the receiver audio sample-rate bandwidth.') +
             w3_select('w3-center', '', '', 'adm.snd_rate', init_ifrate,
                admin.c_rates, 'airband_rx_rate_cb')
-         ) +
-         w3_div('ui-admin-control-field w3-restart',
-            w3_div('ui-admin-control-field-title', 'User-selectable band mode') +
-            w3_div('ui-admin-control-field-desc',
-               'Expose the Airband/HF mode selector to receiver users.') +
-            w3_switch_label('w3-center', '', 'Air', 'HF',
-               'adm.airband', adm.airband, 'airband_switch_cb')
-         ) +
-         w3_div('id-airband-adc-clock-field ui-admin-control-field w3-restart',
-            w3_div('ui-admin-control-field-title', 'Airband ADC clock') +
-            w3_div('ui-admin-control-field-desc',
-               'Choose the ADC reference used for Airband mode.') +
-            w3_select('id-airband-adc-clock w3-width-auto', '', '',
-               'adm.airband_adc_clock', airband_clock, admin.airband_adc_clock_s,
-               'airband_adc_clock_cb') +
-            w3_div('id-airband-adc-clock-status ui-admin-control-field-status', '')
          )
       );
 
@@ -506,11 +480,11 @@ function control_html()
          'Manage receiver operation, access, capacity and measurement policy.') +
       '<div class="ui-admin-section-grid">' +
          admin_section('Service lifecycle',
-            'Restart receiver software or reboot the complete device.',
+            'Restart the OpenSDR server process.',
             service, 'ui-admin-section-wide') +
          (admin_sdr_mode?
             admin_section('Radio configuration',
-               'Configure receiver frequency range, bandwidth and Airband clock.',
+               'Configure receiver audio sample-rate bandwidth.',
                radio) +
             admin_section('Listener availability',
                'Control new connections and the receiver resources exposed to clients.',
@@ -3363,13 +3337,10 @@ function security_html()
 
    var content =
       admin_page_header('ACCESS', 'Security',
-         'Protect listener, administrator and console access while controlling shared service data.') +
+         'Protect listener and administrator access and configure session resilience.') +
       '<div class="ui-admin-section-grid">' +
          admin_section('Passwords & listener access',
             'Set listener and administrator credentials, local auto-login and open channels', s1,
-            'ui-admin-section-wide') +
-         admin_section('Privileged & shared access',
-            'Restrict the system console and control GPS timestamp participation', s2,
             'ui-admin-section-wide') +
          admin_section('Admin session resilience',
             'Choose how the admin interface responds when the server connection is lost', s3,
@@ -3863,9 +3834,9 @@ function soft_sdr_html()
             soft_sdr_input('SDRPLAY_LNA', '0', 'number'), '0 = макс. усиление, больше = ослабление') +
          soft_sdr_field('id-soft-sdr-SDRPLAY_AGC', 'Hardware AGC',
             soft_sdr_select('SDRPLAY_AGC', [
-               ['0', 'Off (Manual — stable waterfall)'],
-               ['1', 'On (Auto AGC)']
-            ]), 'В ручном режиме полка ВФ не прыгает') +
+               ['1', 'On (Auto AGC, recommended)'],
+               ['0', 'Off (Manual IFGR)']
+            ]), 'Аппаратное АРУ драйвера SDRplay (защищает от перегруза)') +
          soft_sdr_field('id-soft-sdr-SDRPLAY_AGC_SETPOINT', 'AGC Setpoint (dBFS)',
             soft_sdr_input('SDRPLAY_AGC_SETPOINT', '-30', 'number'), 'Целевой уровень при включённом AGC') +
          soft_sdr_field('id-soft-sdr-SDRPLAY_ANT', 'Antenna Port',
@@ -3972,7 +3943,7 @@ function soft_sdr_html()
 
    var s =
       '<div id="id-soft-sdr-form" class="ui-admin-soft-sdr">' +
-         admin_page_header('HARDWARE & SOFT-FPGA', 'SDR & Hardware',
+         admin_page_header('HARDWARE & SDR', 'SDR & Hardware',
             'Configure RX-888 MkII, SDRplay API v3, RTL-SDR, IQ source, frequency range, shared waterfall FFT and TCP stream.') +
          '<div class="ui-admin-section-grid">' +
             admin_section('Configuration & apply',
@@ -4150,7 +4121,6 @@ function admin_draw(sdr_mode)
 	var ci = 0;
 	
 	var s = '';
-	if (!sdr_mode) s += w3_nav(admin_colors[ci++ % admin_colors.length], 'GPS', 'gps', 'admin_nav');
 	s +=
       w3_nav(admin_colors[ci++ % admin_colors.length], 'Status', 'status', 'admin_nav') +
       w3_nav(admin_colors[ci++ % admin_colors.length], 'SDR', 'soft_sdr', 'admin_nav') +
@@ -4167,7 +4137,6 @@ function admin_draw(sdr_mode)
    s += 
       w3_nav(admin_colors[ci++ % admin_colors.length], 'Update', 'update', 'admin_nav') +
       w3_nav(admin_colors[ci++ % admin_colors.length], 'Network', 'network', 'admin_nav') +
-      (sdr_mode? w3_nav(admin_colors[ci++ % admin_colors.length], 'GPS', 'gps', 'admin_nav') : '') +
       w3_nav(admin_colors[ci++ % admin_colors.length], 'Log', 'log', 'admin_nav') +
       (sdr_mode? w3_nav(admin_colors[ci++ % admin_colors.length], 'Extensions', 'extensions', 'admin_nav') : '') +
       w3_nav(admin_colors[ci++ % admin_colors.length], 'Security', 'security', 'admin_nav');
@@ -4216,7 +4185,7 @@ function admin_draw(sdr_mode)
 	if (sdr_mode)
 	   s = status_html() + soft_sdr_html() + usage_html();
 	else
-	   s = gps_html() + status_html() + soft_sdr_html();
+	   s = status_html() + soft_sdr_html();
 
 	s +=
 		control_html() +
@@ -4233,7 +4202,6 @@ function admin_draw(sdr_mode)
    s +=
 		update_html() +
 		network_html() +
-		(sdr_mode? gps_html() : '') +
 		log_html() +
 		(sdr_mode? extensions_html() : '') +
 		security_html();
@@ -4242,7 +4210,7 @@ function admin_draw(sdr_mode)
 	ael.classList.add('ui-admin-shell');
 	[
 	   'status', 'soft_sdr', 'usage', 'control', 'connect', 'config', 'webpage', 'sdr_hu', 'dx',
-	   'update', 'network', 'gps', 'log', 'extensions', 'security'
+	   'update', 'network', 'log', 'extensions', 'security'
 	].forEach(function(id) {
 	   var section = w3_el(id);
 	   if (!section) return;
@@ -4255,16 +4223,15 @@ function admin_draw(sdr_mode)
 
 	if (sdr_mode) {
 	   users_init( { admin:1 } );
-	   //gps_focus();
-	} else {
-	   gps_focus();
 	}
 
 	w3_show_block('id-admin');
-	var nav_def = sdr_mode? 'status' : 'gps';
+	var nav_def = 'status';
 	
 	admin.init = true;
-      w3_click_nav(kiwi_toggle(toggle_e.FROM_COOKIE | toggle_e.SET, nav_def, nav_def, 'last_admin_navbar'), 'admin_nav');
+	var init_nav = kiwi_toggle(toggle_e.FROM_COOKIE | toggle_e.SET, nav_def, nav_def, 'last_admin_navbar');
+	if (!w3_el(init_nav)) init_nav = nav_def;
+	w3_click_nav(init_nav, 'admin_nav');
 	admin.init = false;
 	
 	setTimeout(function() { setInterval(status_periodic, 5000); }, 1000);
@@ -4330,17 +4297,6 @@ function admin_update(p)
 	// rx.rx-888.com registration status
 	if (adm.kiwisdr_com_register && admin.reg_status.kiwisdr_com != undefined && admin.reg_status.kiwisdr_com != '') {
 	   w3_innerHTML('id-kiwisdr_com-reg-status', 'OpenSDR public list registration: successful');
-	}
-	
-	// GPS has had a solution, show buttons
-	if (admin.reg_status.lat != undefined) {
-		w3_show_inline_block('id-webpage-grid-set');
-		w3_show_inline_block('id-public-grid-set');
-		w3_show_inline_block('id-webpage-gps-set');
-		w3_show_inline_block('id-public-gps-set');
-
-		w3_show_inline_block('id-wspr-grid-set');
-		w3_show_inline_block('id-ft8-grid-set');
 	}
 }
 

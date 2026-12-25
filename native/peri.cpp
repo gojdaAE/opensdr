@@ -340,7 +340,7 @@ void tcp_accept_loop()
 
     soft_sock_t lfd = socket(AF_INET, SOCK_STREAM, 0);
     if (!soft_sock_is_valid(lfd)) {
-        perror("soft-fpga: socket");
+        perror("opensdr: socket");
         return;
     }
     int opt = 1;
@@ -353,17 +353,17 @@ void tcp_accept_loop()
     addr.sin_port = htons(static_cast<uint16_t>(g_fpga.cfg.tcp_port));
 
     if (bind(lfd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) < 0) {
-        perror("soft-fpga: bind");
+        perror("opensdr: bind");
         soft_close_sock(lfd);
         return;
     }
     if (listen(lfd, 2) < 0) {
-        perror("soft-fpga: listen");
+        perror("opensdr: listen");
         soft_close_sock(lfd);
         return;
     }
     g_fpga.listen_fd.store(lfd);
-    printf("soft-fpga: listening for %s IQ on TCP port %d (SR=%.0f Hz, CF=%.3f kHz, prebuf=%d ms)\n",
+    printf("opensdr: listening for %s IQ on TCP port %d (SR=%.0f Hz, CF=%.3f kHz, prebuf=%d ms)\n",
            g_fpga.cfg.fmt_cs16 ? "cs16" : "cf32",
            g_fpga.cfg.tcp_port,
            g_fpga.cfg.ext_sr,
@@ -414,7 +414,7 @@ void tcp_accept_loop()
 
         char ipbuf[64] = {};
         inet_ntop(AF_INET, &cli.sin_addr, ipbuf, sizeof(ipbuf));
-        printf("soft-fpga: IQ client connected from %s:%u\n", ipbuf, ntohs(cli.sin_port));
+        printf("opensdr: IQ client connected from %s:%u\n", ipbuf, ntohs(cli.sin_port));
         fflush(stdout);
     }
 
@@ -593,7 +593,7 @@ struct DdcPlans {
             h_lp[k] = std::complex<float>(static_cast<float>(re * norm), static_cast<float>(im * norm));
         }
 
-        printf("soft-fpga: DDC ready (%s) sr_in=%.0f Hz -> sr_out=%.0f Hz (N_in=%d, N_out=%d, hop=%.2f ms)\n",
+        printf("opensdr: DDC ready (%s) sr_in=%.0f Hz -> sr_out=%.0f Hz (N_in=%d, N_out=%d, hop=%.2f ms)\n",
                is_real ? "REAL r2c" : "IQ c2c", sr_in, sr_out, n_in, n_out, 1000.0 * h_out / sr_out);
         fflush(stdout);
     }
@@ -734,7 +734,7 @@ void dsp_worker_loop()
                         g_fpga.tcp_connected.store(false);
                     }
                 }
-                printf("soft-fpga: IQ client disconnected -> fallback to synthetic RF sandbox\n");
+                printf("opensdr: IQ client disconnected -> fallback to synthetic RF sandbox\n");
                 fflush(stdout);
                 continue;
             }
@@ -1001,7 +1001,7 @@ void dsp_worker_loop()
             const char* src_label = (mode == SRC_SDRPLAY) ? "SDRplay"
                                   : ((mode == SRC_RX888) ? "RX-888 MkII"
                                   : ((mode == SRC_RTLSDR) ? "RTL-SDR" : "TCP"));
-            printf("soft-fpga: %s actual=%.0f sps (SR=%.0f, %.2fx) | dsp=%.1f%% | wf_pyr=%.1f%%(z:%s) | rx_buf=%.0f ms | drops=%llu | usb_fill=%llu%s\n",
+            printf("opensdr: %s actual=%.0f sps (SR=%.0f, %.2fx) | dsp=%.1f%% | wf_pyr=%.1f%%(z:%s) | rx_buf=%.0f ms | drops=%llu | usb_fill=%llu%s\n",
                    src_label,
                    actual_sr, cur_sr, ratio, cpu_pct, pyr_cpu, zbuf,
                    buf_ms,
@@ -1769,7 +1769,7 @@ void peri_init()
         sp.bw_khz = env_int("SDRPLAY_BW", 0);
         sp.if_gr_db = env_int("SDRPLAY_IF_GR", 32);
         sp.lna_state = env_int("SDRPLAY_LNA", 0);
-        sp.agc_enable = (env_int("SDRPLAY_AGC", 0) != 0);
+        sp.agc_enable = (env_int("SDRPLAY_AGC", 1) != 0);
         sp.agc_setpoint_dbfs = env_int("SDRPLAY_AGC_SETPOINT", -30);
         sp.bias_t = (env_int("SDRPLAY_BIAST", 0) != 0);
         sp.rf_notch = (env_int("SDRPLAY_NOTCH", 0) != 0);
@@ -1844,7 +1844,7 @@ void peri_init()
     g_fpga.dsp_thread = std::thread(dsp_worker_loop);
     g_fpga.wf_pyr_thread = std::thread(wf_pyramid_worker_loop);
 
-    printf("soft-fpga v4: initialized (RX=%d, WF=%d, CF=%.3f kHz, ext_SR=%.0f Hz, fmt=%s, dcblock=%d, gain=%.1f dB, prebuf=%d ms, wf_div=%d, pyr=%d[thr=%d])\n",
+    printf("opensdr: engine initialized (RX=%d, WF=%d, CF=%.3f kHz, ext_SR=%.0f Hz, fmt=%s, dcblock=%d, gain=%.1f dB, prebuf=%d ms, wf_div=%d, pyr=%d[thr=%d])\n",
            g_fpga.cfg.num_rx, g_fpga.cfg.num_wf,
            g_fpga.cfg.ext_cf / 1000.0, g_fpga.cfg.ext_sr,
            g_fpga.cfg.fmt_cs16 ? "cs16" : "cf32",
@@ -2013,7 +2013,7 @@ int fpga_wf_param(int wf_chan, int decimate, uint64_t freq)
         if (wf_log_cnt.fetch_add(1) < 10) {
             const double adc_clk = static_cast<double>(ADC_CLOCK_TYP);
             const double f_khz = (static_cast<double>(freq) / kPow2_48) * adc_clk / 1000.0;
-            printf("soft-fpga: wf_param ch=%d decim=%d (div=%d -> R=%d) f_off=%.3f kHz\n",
+            printf("opensdr: wf_param ch=%d decim=%d (div=%d -> R=%d) f_off=%.3f kHz\n",
                    wf_chan, decimate, g_fpga.cfg.wf_decim_div,
                    std::max(1, decimate / g_fpga.cfg.wf_decim_div), f_khz);
             fflush(stdout);
@@ -2264,7 +2264,7 @@ static const SoftSdrKeyDef kSoftSdrKeys[] = {
     { "SDRPLAY_USB",          "bulk",     "bulk (0 drops @ 10 MSPS) or isoch" },
     { "SDRPLAY_BW",           "0",        "0 = auto, or 200..8000 kHz" },
     { "SDRPLAY_LNA",          "0",        "LNA state (0 = max gain)" },
-    { "SDRPLAY_AGC",          "0",        "0 = manual IFGR, 1 = AGC" },
+    { "SDRPLAY_AGC",          "1",        "1 = AGC (default), 0 = manual IFGR" },
     { "SDRPLAY_AGC_SETPOINT", "-30",      "AGC setpoint (dBFS)" },
     { "SDRPLAY_IF_GR",        "32",       "Manual IF gain reduction (20..59 dB)" },
     { "SDRPLAY_ANT",          "A",        "Antenna port: A / B / C / HiZ" },
@@ -2497,7 +2497,7 @@ bool fpga_soft_sdr_save_kv(const char* kv_lines, char* err_buf, size_t err_size)
         return false;
     }
 #endif
-    printf("soft-fpga: saved %s (%d keys: SRC=%s CF=%s SR=%s IFGR=%s LNA=%s WIN=%s)\n",
+    printf("opensdr: saved %s (%d keys: SRC=%s CF=%s SR=%s IFGR=%s LNA=%s WIN=%s)\n",
            conf_path.c_str(), parsed,
            kv["SOFT_IQ_SRC"].c_str(), kv["SOFT_IQ_CF"].c_str(), kv["SOFT_IQ_SR"].c_str(),
            kv["SDRPLAY_IF_GR"].c_str(), kv["SDRPLAY_LNA"].c_str(), kv["SOFT_WF_WIN"].c_str());

@@ -343,7 +343,7 @@ void web_server_init(ws_init_t type) {
 
         if (update_admcfg) admcfg_save_json(cfg_adm.json); // during init doesn't conflict with admin cfg
 
-        asprintf(&web_server_hdr, "ZynqSDR_Mongoose/%d.%d", version_maj, version_min);
+        asprintf(&web_server_hdr, "OpenSDR_Mongoose/%d.%d", version_maj, version_min);
         init = TRUE;
     }
 

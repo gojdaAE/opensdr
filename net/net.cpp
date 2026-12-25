@@ -487,9 +487,8 @@ isLocal_t isLocal_if_ip(conn_t* conn, char* remote_ip_s, const char* log_prefix)
             u1_t ipv6_loopback[16] = { 0, 0, 0, 0, 0, 0, 0, 1 };
 
             if (ipv4_test) {
-                local = (((ip_client & netmask) == (ip_server & netmask))
-                         /* || (ip_client == IPV4_LOOPBACK) */
-                );
+                // Guard against uninitialized/zero netmask (0.0.0.0/0 would match EVERY Internet IP!)
+                local = (netmask != 0 && ((ip_client & netmask) == (ip_server & netmask)));
 
                 // NB: we print conn->remote_ip because remote_ip_s will be 127.0.0.1 for proxied Kiwis.
                 // But we NEVER test local network matching against it since it can be spoofed (a proxied Kiwi can never be local anyway).
@@ -498,7 +497,9 @@ isLocal_t isLocal_if_ip(conn_t* conn, char* remote_ip_s, const char* log_prefix)
             }
             else {
                 local = true;
+                bool nm_nonzero = false;
                 for (i = 0; i < 16; i++) {
+                    if (netmask6[i] != 0) nm_nonzero = true;
                     bool match = ((ip_client6[i] & netmask6[i]) == (ip_server6[i] & netmask6[i]));
                     if (!match)
                         local = false;
@@ -509,6 +510,7 @@ isLocal_t isLocal_if_ip(conn_t* conn, char* remote_ip_s, const char* log_prefix)
                         net_printf2("NET DEBUG %s %d %c c=%02x s=%02x nm=%02x\n", ips_type, i, match ? 'T' : 'F', ip_client6[i], ip_server6[i], netmask6[i]);
                     }
                 }
+                if (!nm_nonzero) local = false;
                 /*
                 if (!local) for (i=0; i < 16; i++) {
                     local = (ip_client6[i] == ipv6_loopback[i]);

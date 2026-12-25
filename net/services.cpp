@@ -846,17 +846,26 @@ void services_start() {
     net.serno = serial_number;
 
 #ifdef NATIVE_HARNESS
-    net.pvt_valid = IPV4;
-    net.ip4_valid = true;
-    net.ip4_pvt = INET4_DTOH(127, 0, 0, 1);
-    kiwi_strncpy(net.ip4_pvt_s, "127.0.0.1", sizeof(net.ip4_pvt_s));
-    net.ip_pvt = net.ip4_pvt_s;
-    net.nm_bits = net.nm_bits4 = 8;
+    // Detect real local network interfaces and netmasks so remote Internet clients
+    // are NEVER mistakenly treated as local (net.netmask4 == 0 would match 0.0.0.0/0!).
+    find_local_IPs(0);
+    if (!net.ip4_valid && !net.ip4_6_valid && !net.ip6_valid && !net.ip6LL_valid) {
+        net.pvt_valid = IPV4;
+        net.ip4_valid = true;
+        net.ip4_pvt = INET4_DTOH(127, 0, 0, 1);
+        net.netmask4 = INET4_DTOH(255, 0, 0, 0);
+        kiwi_strncpy(net.ip4_pvt_s, "127.0.0.1", sizeof(net.ip4_pvt_s));
+        net.ip_pvt = net.ip4_pvt_s;
+        net.nm_bits = net.nm_bits4 = 8;
+    } else {
+        net.pvt_valid = net.ip4_valid ? IPV4 : (net.ip6_valid || net.ip6LL_valid ? IPV6 : IPV4);
+    }
     kiwi_strncpy(net.mac, "02:00:00:00:08:88", sizeof(net.mac));
     kiwi_strncpy(net.mac_no_delim, "020000000888", sizeof(net.mac_no_delim));
     net.mac_valid = true;
     kiwi.allow_admin_conns = true;
-    lprintf("native harness: external services disabled\n");
+    lprintf("native harness: external services disabled (local IP=%s /%d mask=0x%08x)\n",
+            net.ip_pvt ? net.ip_pvt : "none", net.nm_bits, net.netmask4);
     const char* automatic = getenv("WEBSDR_UPDATE_AUTOMATIC");
     if (automatic != NULL && strcmp(automatic, "1") == 0)
         update_start();

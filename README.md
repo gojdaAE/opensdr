@@ -1,6 +1,6 @@
 # OpenSDR (Native Multi-User WebSDR Server)
 
-Нативный кроссплатформенный (**Windows x64** и **Linux x86_64 / ARM64**) веб-приёмник с программным Soft-FPGA, прямой поддержкой **RX-888 MkII**, **SDRplay API v3**, **RTL-SDR** (не проверено на реальном железе), приёмом сырого IQ по **TCP** (GNU Radio / SoapySDR) и общим FFT-водопадом на **100+ одновременных пользователей**.
+Нативный кроссплатформенный (**Windows x64** и **Linux x86_64 / ARM64**) веб-приёмник с программным SDR-движком (DDC), прямой поддержкой **RX-888 MkII**, **SDRplay API v3**, **RTL-SDR** (не проверено на реальном железе), приёмом сырого IQ по **TCP** (GNU Radio / SoapySDR) и общим FFT-водопадом на **100+ одновременных пользователей**.
 
 Репозиторий проекта: [github.com/gojdaAE/opensdr](https://github.com/gojdaAE/opensdr)
 
@@ -89,7 +89,7 @@
 | `SOFT_IQ_RX_CHANS` / `SOFT_IQ_WF_CHANS` | `100` / `100` | Макс. слотов аудио и водопадов (до `128`) |
 | `SOFT_WF_PYRAMID` | `1` | `1` = общий по-зумовый FFT (рекомендуется), `0` = legacy per-user DDC |
 | `SOFT_WF_WIN` | `bh` | Оконная функция ВФ: `bh` (Blackman-Harris), `blackman`, `hann` |
-| `SDRPLAY_USB` / `SDRPLAY_IF_GR` / `SDRPLAY_LNA` | `bulk` / `32` / `0` | USB-режим и ручное усиление SDRplay |
+| `SDRPLAY_AGC` / `SDRPLAY_USB` / `SDRPLAY_IF_GR` / `SDRPLAY_LNA` | `1` / `bulk` / `32` / `0` | Драйверное АРУ (вкл. по умолчанию), USB-режим и ручное усиление SDRplay |
 | `RTLSDR_INDEX` / `RTLSDR_GAIN` / `RTLSDR_DIRECT` | `0` / `auto` / `0` | Индекс, усиление (`auto` или дБ) и Direct Sampling (`2` = Q-branch для КВ на V3) |
 | `RTLSDR_AGC` / `RTLSDR_PPM` / `RTLSDR_BIAST` | `0` / `0` / `0` | RTL2832U AGC, коррекция ppm и Bias-T 4.5V |
 | `SOFT_IQ_PORT` / `SOFT_IQ_FMT` | `5000` / `cf32` | TCP-порт приёма сырого IQ (`cf32` или `cs16`) |

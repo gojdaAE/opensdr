@@ -11,7 +11,7 @@ var kiwi = {
    PLATFORM_ZYNQ:    0,
 
    platform: -1,
-   platform_s: [ "Zynq7010" ],
+   platform_s: [ "OpenSDR" ],
    
    cfg:   { seq:0, name:'cfg',   cmd:'save_cfg',   lock:0, timeout:null },
    dxcfg: { seq:0, name:'dxcfg', cmd:'save_dxcfg', lock:0, timeout:null },
@@ -2309,23 +2309,8 @@ function kiwi_output_msg(id, id_scroll, p)
 
 function gps_stats_cb(acquiring, tracking, good, fixes, adc_clock, adc_gps_clk_corrections)
 {
-   var s = (acquiring? 'yes':'pause') +', track '+ tracking +', good '+ good +', fixes '+ fixes.toUnits();
-	w3_innerHTML('id-msg-gps', 'GPS: acquire '+ s);
-	w3_innerHTML('id-status-gps',
-	   w3_text('w3-text-css-orange', 'GPS'),
-	   w3_text('', 'acq '+ s)
-	);
 	extint_adc_clock_Hz = adc_clock * 1e6;
 	extint_adc_gps_clock_corr = adc_gps_clk_corrections;
-	if (adc_gps_clk_corrections) {
-	   s = adc_clock.toFixed(6) +' ('+ adc_gps_clk_corrections.toUnits() +' avgs)';
-	   var el = w3_el('id-msg-gps');
-	   if (el) el.innerHTML += ', ADC clock '+ s;
-		w3_innerHTML('id-status-adc',
-	      w3_text('w3-text-css-orange', 'ADC clock '),
-	      w3_text('', s)
-		);
-	}
 }
 
 function admin_stats_cb(audio_dropped, underruns, seq_errors, dp_resets, dp_hist_cnt, dp_hist, in_hist_cnt, in_hist)
@@ -2565,10 +2550,11 @@ function cpu_stats_cb(o, uptime_secs, waterfall_fps)
 
 function config_str_update(rx_chans, gps_chans, vmaj, vmin)
 {
-	kiwi_config_str = 'v'+ vmaj +'.'+ vmin +', ch: '+ rx_chans +' SDR GPS';
+	var vstr = kiwi_fmt_ver(vmaj, vmin);
+	kiwi_config_str = 'OpenSDR '+ vstr +', '+ rx_chans +' ch';
 	w3_innerHTML('id-status-config', kiwi_config_str);
-	kiwi_config_str_long = kiwi.platform_s[kiwi.platform] + ', v'+ vmaj +'.'+ vmin +', '+ rx_chans +' SDR channels with GPS';
-	w3_innerHTML('id-msg-config', kiwi_config_str);
+	kiwi_config_str_long = (kiwi.platform_s[kiwi.platform] || 'OpenSDR') + ' '+ vstr +', '+ rx_chans +' RX channels';
+	w3_innerHTML('id-msg-config', kiwi_config_str_long);
 }
 
 var config_net = {};
@@ -2577,7 +2563,7 @@ function config_cb(rx_chans, gps_chans, serno, pub, port_ext, pvt, port_int, nm,
 {
 	var s;
 	config_str_update(rx_chans, gps_chans, vmaj, vmin);
-	w3_innerHTML('id-msg-debian', 'Alpine '+ dmaj +'.'+ dmin + ', DNA: ' + dna + ', Serial #: ' + serno);
+	w3_innerHTML('id-msg-debian', 'Native PC server');
 	kiwi.debian_maj = dmaj;
 	kiwi.debian_min = dmin;
 

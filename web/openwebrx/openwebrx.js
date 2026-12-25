@@ -7484,13 +7484,9 @@ var cal_adc_new_adj;
 function cal_adc_dialog(new_adj, clk_diff, r1k, ppm)
 {
    var s;
-   var gps_correcting = (cfg.ADC_clk2_corr != kiwi.ADC_CLK_CORR_DISABLED && ext_adc_gps_clock_corr() > 3)? 1:0;
+   var gps_correcting = 0;
    if (gps_correcting) {
-      s = w3_col_percent('/w3-valign',
-            w3_div('w3-show-inline-block', 'GPS is automatically correcting ADC clock. <br> No manual calibration available.') +
-            w3_button('w3-red w3-margin-left', 'Close', 'confirmation_panel_close'),
-            80
-         );
+      s = '';
    } else {
       cal_adc_new_adj = new_adj;
       var adc_clock_ppm_limit = 100;
@@ -10604,7 +10600,6 @@ function panels_setup()
 		) +
 		w3_div('id-status-adc') +
 		w3_div('id-status-config') +
-		w3_div('id-status-gps') +
 		w3_inline('w3-valign',
 		   w3_div('id-status-audio'), ' ',
 		   w3_div('id-status-problems')

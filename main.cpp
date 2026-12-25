@@ -302,21 +302,21 @@ int main(int argc, char* argv[]) {
     }
     fpga_rx_decim /= rx_osr;
 #endif
-    lprintf("firmware: rx_decim=%d fpga_decim=%d rx_osr=%d sndrate=%dkHz real_rate=%.3f\n",
-        rx_decim, fpga_rx_decim, rx_osr, snd_rate / 1000, ADC_CLOCK_TYP / rx_decim);
+    lprintf("opensdr: rx_decim=%d rx_osr=%d sndrate=%dkHz real_rate=%.3f\n",
+        rx_decim, rx_osr, snd_rate / 1000, ADC_CLOCK_TYP / rx_decim);
 
     bool no_wf = cfg_bool("no_wf", &err, CFG_OPTIONAL);
     if (err) no_wf = false;
     if (no_wf) wf_chans = 0;
 
-    lprintf("firmware: rx_chans=%d wf_chans=%d gps_chans=%d\n", rx_chans, wf_chans, gps_chans);
+    lprintf("opensdr: rx_chans=%d wf_chans=%d\n", rx_chans, wf_chans);
 
     assert(rx_chans <= MAX_RX_CHANS);
     assert(wf_chans <= MAX_WF_CHANS);
 
     nrx_samps = NRX_SAMPS_CHANS(rx_chans);
-    lprintf("firmware: RX rx_decim=%d USE_RX_CICF=%d\n", rx_decim, rx_osr > 1 ? 1 : 0);
-    lprintf("firmware: RX srate=%.3f(%d) samps=%d\n",
+    lprintf("opensdr: RX rx_decim=%d USE_RX_CICF=%d\n", rx_decim, rx_osr > 1 ? 1 : 0);
+    lprintf("opensdr: RX srate=%.3f(%d) samps=%d\n",
             ext_update_get_sample_rateHz(ADC_CLK_TYP), snd_rate, nrx_samps);
 
     assert(nrx_samps <= MAX_NRX_SAMPS);
@@ -337,7 +337,6 @@ int main(int argc, char* argv[]) {
         if (err) kiwi.ext_clk = false;
 
         net.dna = fpga_dna();
-        printf("device DNA %08x|%08x\n", PRINTF_U64_ARG(net.dna));
     }
 
     mqtt_init();

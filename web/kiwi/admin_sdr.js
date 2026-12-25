@@ -312,7 +312,7 @@ function config_html()
 
    var content =
       admin_page_header('RECEIVER', 'Configuration',
-         'Set startup defaults, signal processing behavior, calibration and hardware interfaces.') +
+         'Set startup defaults, signal processing behavior, calibration and external interfaces.') +
       '<div class="ui-admin-section-grid">' +
          admin_section('Startup defaults', 'Initial tuning, display range and regional band plan', s1,
             'ui-admin-section-wide') +
@@ -320,9 +320,7 @@ function config_html()
             'ui-admin-section-wide') +
          admin_section('Display & calibration', 'Frequency presentation, S-meter and waterfall behavior', s3,
             'ui-admin-section-wide') +
-         admin_section('External interfaces', 'CAT reporting and RF attenuator access policy', s4) +
-         admin_section('Clocking', 'External reference and GPS correction behavior', s6) +
-         admin_section('ADC behavior', 'Dithering, gain and GPS discipline', s7,
+         admin_section('External interfaces', 'CAT reporting and RF attenuator access policy', s4,
             'ui-admin-section-wide') +
       '</div>';
 	return w3_div('id-config w3-hide ui-admin-config', content);
@@ -779,16 +777,14 @@ function webpage_html()
 		w3_half('w3-margin-bottom', 'w3-container',
 			w3_input('', 'Location', 'index_html_params.RX_LOC', '', 'webpage_string_cb'),
 			w3_input('', w3_label('w3-bold', 'Grid square (4/6 char) ') +
-			   w3_div('id-webpage-grid-check cl-admin-check w3-show-inline-block w3-green w3-btn w3-round-large w3-margin-B-2') + ' ' +
-				w3_div('id-webpage-grid-set cl-admin-check w3-blue w3-btn w3-round-large w3-margin-B-2 w3-hide', 'set from GPS'),
+			   w3_div('id-webpage-grid-check cl-admin-check w3-show-inline-block w3-green w3-btn w3-round-large w3-margin-B-2'),
 			   'index_html_params.RX_QRA', '', 'webpage_input_grid'
 			)
 		) +
 		w3_half('', 'w3-container',
 			w3_input('', 'Altitude (ASL meters)', 'index_html_params.RX_ASL', '', 'webpage_string_cb'),
          w3_input('', w3_label('w3-bold', 'Map (Google format or lat, lon) ') +
-            w3_div('id-webpage-map-check cl-admin-check w3-show-inline-block w3-green w3-btn w3-round-large w3-margin-B-2') + ' ' +
-            w3_div('id-webpage-gps-set cl-admin-check w3-blue w3-btn w3-round-large w3-margin-B-2 w3-hide', 'set from GPS'),
+            w3_div('id-webpage-map-check cl-admin-check w3-show-inline-block w3-green w3-btn w3-round-large w3-margin-B-2'),
             'index_html_params.RX_GMAP', '', 'webpage_input_map'
          )
 		) +
@@ -991,18 +987,6 @@ function webpage_focus()
 	webpage_update_check_grid();
 	webpage_update_check_map();
 
-	w3_el('id-webpage-grid-set').onclick = function() {
-		var val = admin.reg_status.grid;
-		w3_set_value('index_html_params.RX_QRA', val);
-		w3_input_change('index_html_params.RX_QRA', 'webpage_input_grid');
-	};
-
-	w3_el('id-webpage-gps-set').onclick = function() {
-		var val = '('+ admin.reg_status.lat +', '+ admin.reg_status.lon +')';
-		w3_set_value('index_html_params.RX_GMAP', val);
-		w3_input_change('index_html_params.RX_GMAP', 'webpage_input_map');
-	};
-
 	// get updates while the webpage tab is selected
 	admin_update_start();
 }
@@ -1082,14 +1066,12 @@ function kiwi_reg_html()
 
 		w3_third('w3-margin-bottom w3-restart', 'w3-container',
 			w3_input('', w3_label('w3-bold', 'Grid square (4/6 char) ') +
-				w3_div('id-public-grid-check cl-admin-check w3-show-inline-block w3-green w3-btn w3-round-large w3-margin-B-2') + ' ' +
-				w3_div('id-public-grid-set cl-admin-check w3-blue w3-btn w3-round-large w3-margin-B-2 w3-hide', 'set from GPS'),
+				w3_div('id-public-grid-check cl-admin-check w3-show-inline-block w3-green w3-btn w3-round-large w3-margin-B-2'),
 				'rx_grid', '', 'sdr_hu_input_grid'
 			),
 			w3_div('',
             w3_input('', w3_label('w3-bold', 'Location (lat, lon) ') +
-               w3_div('id-public-gps-check cl-admin-check w3-show-inline-block w3-green w3-btn w3-round-large w3-margin-B-2') + ' ' +
-               w3_div('id-public-gps-set cl-admin-check w3-blue w3-btn w3-round-large w3-margin-B-2 w3-hide', 'set from GPS'),
+               w3_div('id-public-gps-check cl-admin-check w3-show-inline-block w3-green w3-btn w3-round-large w3-margin-B-2'),
                'rx_gps', '', 'public_check_gps_cb'
             ),
 				w3_div('w3-text-black', 'Format: (nn.nnnnnn, nn.nnnnnn)')
@@ -1197,18 +1179,6 @@ function sdr_hu_focus()
 	
 	public_update_check_grid();
 	public_update_check_map();
-	
-	w3_el('id-public-grid-set').onclick = function() {
-		var val = admin.reg_status.grid;
-		w3_set_value('rx_grid', val);
-		w3_input_change('rx_grid', 'sdr_hu_input_grid');
-	};
-
-	w3_el('id-public-gps-set').onclick = function() {
-		var val = '('+ admin.reg_status.lat +', '+ admin.reg_status.lon +')';
-		w3_set_value('rx_gps', val);
-		w3_input_change('rx_gps', 'public_check_gps_cb');
-	};
 
 	// get updates while the public tab is selected
    admin_update_start();
