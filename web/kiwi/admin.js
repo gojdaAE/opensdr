@@ -3770,10 +3770,11 @@ function soft_sdr_input(key, placeholder, type)
    return '<input id="'+ id +'" data-soft-key="'+ key +'" class="w3-input ui-input" type="'+ (type || 'text') +'" placeholder="'+ (placeholder || '') +'">';
 }
 
-function soft_sdr_select(key, options)
+function soft_sdr_select(key, options, onchange_fn)
 {
    var id = 'id-soft-sdr-' + key;
-   var html = '<select id="'+ id +'" data-soft-key="'+ key +'" class="w3-select ui-select">';
+   var oc = onchange_fn ? (' onchange="'+ onchange_fn +'"') : '';
+   var html = '<select id="'+ id +'" data-soft-key="'+ key +'" class="w3-select ui-select"'+ oc +'>';
    options.forEach(function(opt) {
       html += '<option value="'+ opt[0] +'">'+ opt[1] +'</option>';
    });
@@ -3810,31 +3811,31 @@ function soft_sdr_html()
       '<div class="ui-admin-control-fields">' +
          soft_sdr_field('id-soft-sdr-SOFT_IQ_SRC', 'IQ Source',
             soft_sdr_select('SOFT_IQ_SRC', [
-               ['auto', 'auto (SDRplay → RX-888 MkII → RTL-SDR → TCP → Synth)'],
-               ['rx888', 'rx888 (RX-888 MkII USB 3.0 · 0–32 MHz HF)'],
-               ['sdrplay', 'sdrplay (API v3)'],
-               ['rtlsdr', 'rtlsdr (RTL2832U / Blog V3 & V4)'],
-               ['tcp', 'tcp (GNU Radio / SoapySDR)'],
-               ['synth', 'synth (Built-in Sandbox)']
-            ]), 'Режим выбора источника сигнала') +
+               ['auto', 'Auto'],
+               ['rx888', 'RX-888 MkII (USB 3.0 · 0–32 MHz HF)'],
+               ['sdrplay', 'SDRplay (API v3)'],
+               ['rtlsdr', 'RTL-SDR (RTL2832U / Blog V3 & V4)'],
+               ['tcp', 'TCP IQ (GNU Radio / SoapySDR)'],
+               ['synth', 'Synthetic Sandbox']
+            ], 'soft_sdr_update_visibility()'), 'Режим выбора источника сигнала') +
          soft_sdr_field('id-soft-sdr-WEBSDR_HARNESS_PORT', 'Web UI Port',
             soft_sdr_input('WEBSDR_HARNESS_PORT', '8073', 'number'), 'HTTP / WebSocket порт сервера') +
          soft_sdr_field('id-soft-sdr-SOFT_IQ_CF', 'Center Frequency (Hz)',
             soft_sdr_input('SOFT_IQ_CF', '8000000', 'number'), 'Центральная частота, Гц (напр. 8000000 = 8 МГц)') +
          soft_sdr_field('id-soft-sdr-SOFT_IQ_SR', 'Sample Rate (Hz)',
-            soft_sdr_input('SOFT_IQ_SR', '10000000', 'number'), 'SDRplay: до 10 MSPS · RTL-SDR: до 3.2 MSPS') +
+            soft_sdr_input('SOFT_IQ_SR', '10000000', 'number'), 'Частота дискретизации IQ, Гц') +
          soft_sdr_field('id-soft-sdr-SOFT_IQ_RX_CHANS', 'RX Audio Channels',
             soft_sdr_input('SOFT_IQ_RX_CHANS', '100', 'number'), 'Макс. аудио-слотов (1..128)') +
          soft_sdr_field('id-soft-sdr-SOFT_IQ_WF_CHANS', 'Waterfall Channels',
             soft_sdr_input('SOFT_IQ_WF_CHANS', '100', 'number'), 'Макс. водопадов (1..128)') +
       '</div>' +
-      '<div class="ui-soft-sdr-presets">' +
+      '<div id="id-soft-sdr-presets" class="ui-soft-sdr-presets">' +
          '<span class="ui-label">Presets:</span>' +
-         '<button type="button" class="w3-btn ui-button" onclick="soft_sdr_preset(5000000, 10000000)">0–10 МГц (10M)</button>' +
-         '<button type="button" class="w3-btn ui-button" onclick="soft_sdr_preset(8000000, 10000000)">3–13 МГц (10M)</button>' +
-         '<button type="button" class="w3-btn ui-button" onclick="soft_sdr_preset(7100000, 2400000)">RTL-SDR HF 40m (2.4M)</button>' +
-         '<button type="button" class="w3-btn ui-button" onclick="soft_sdr_preset(14100000, 2048000)">RTL-SDR 20m (2.048M)</button>' +
-         '<button type="button" class="w3-btn ui-button" onclick="soft_sdr_preset(9995000, 48000)">TCP 48 kSPS</button>' +
+         '<button type="button" class="w3-btn ui-button" data-preset-for="sdrplay" onclick="soft_sdr_preset(5000000, 10000000)">0–10 МГц (10M)</button>' +
+         '<button type="button" class="w3-btn ui-button" data-preset-for="sdrplay" onclick="soft_sdr_preset(8000000, 10000000)">3–13 МГц (10M)</button>' +
+         '<button type="button" class="w3-btn ui-button" data-preset-for="rtlsdr" onclick="soft_sdr_preset(7100000, 2400000)">RTL-SDR HF 40m (2.4M)</button>' +
+         '<button type="button" class="w3-btn ui-button" data-preset-for="rtlsdr" onclick="soft_sdr_preset(14100000, 2048000)">RTL-SDR 20m (2.048M)</button>' +
+         '<button type="button" class="w3-btn ui-button" data-preset-for="tcp" onclick="soft_sdr_preset(9995000, 48000)">TCP 48 kSPS</button>' +
       '</div>';
 
    var sdrplay_body =
@@ -3982,19 +3983,19 @@ function soft_sdr_html()
                source_body) +
             admin_section('RX-888 MkII (USB 3.0 Direct ADC 0–32 MHz)',
                '16-бит АЦП LTC2208, DAT-31 аттенюатор, AD8370 VGA, dither/rand и прошивка FX3',
-               rx888_body) +
+               rx888_body, 'id-soft-sdr-sec-rx888 w3-hide') +
             admin_section('RTL-SDR (RTL2832U / Blog V3 & V4)',
                'Индекс устройства, усиление, Direct Sampling для КВ, PPM и Bias-T',
-               rtlsdr_body) +
+               rtlsdr_body, 'id-soft-sdr-sec-rtlsdr w3-hide') +
             admin_section('SDRplay API v3 (RSP1 / MSI.SDR)',
                'Усиление, фильтр IF, USB-режим и антенна',
-               sdrplay_body) +
+               sdrplay_body, 'id-soft-sdr-sec-sdrplay w3-hide') +
             admin_section('Waterfall Engine & IQ DSP',
                'Общий по-зумовый FFT, оконная функция и буферизация',
                dsp_body) +
             admin_section('TCP IQ Stream (GNU Radio / SoapySDR)',
                'Приём сырого IQ потока по сети',
-               tcp_body) +
+               tcp_body, 'id-soft-sdr-sec-tcp w3-hide') +
          '</div>' +
       '</div>';
 
@@ -4016,16 +4017,79 @@ function soft_sdr_preset(cf, sr)
    if (st) st.innerHTML = 'Пресет подставлен: CF=' + (cf / 1e6).toFixed(3) + ' MHz, SR=' + (sr / 1e3).toFixed(0) + ' kSPS. Нажми <b>Save &amp; Restart</b>.';
 }
 
+function soft_sdr_effective_src()
+{
+   var sel_el = w3_el('id-soft-sdr-SOFT_IQ_SRC');
+   var sel = sel_el ? String(sel_el.value || 'auto').toLowerCase() : 'auto';
+   if (sel && sel !== 'auto') return sel;
+   var mode = String(soft_sdr_state.runtime_mode || '').toLowerCase();
+   if (mode.indexOf('rx-888') >= 0 || mode.indexOf('rx888') >= 0) return 'rx888';
+   if (mode.indexOf('sdrplay') >= 0) return 'sdrplay';
+   if (mode.indexOf('rtl') >= 0) return 'rtlsdr';
+   if (mode.indexOf('tcp') >= 0) return 'tcp';
+   return 'synth';
+}
+
+function soft_sdr_update_visibility()
+{
+   var active = soft_sdr_effective_src();
+   var form = document.getElementById('id-soft-sdr-form');
+   if (!form) return;
+
+   var sections = {
+      rx888:   '.id-soft-sdr-sec-rx888',
+      rtlsdr:  '.id-soft-sdr-sec-rtlsdr',
+      sdrplay: '.id-soft-sdr-sec-sdrplay',
+      tcp:     '.id-soft-sdr-sec-tcp'
+   };
+   Object.keys(sections).forEach(function(k) {
+      var el = form.querySelector(sections[k]);
+      if (!el) return;
+      if (k === active) el.classList.remove('w3-hide');
+      else el.classList.add('w3-hide');
+   });
+
+   // Hide CF/SR fields when active input is direct-baseband RX-888 or Synthetic
+   var show_cf_sr = (active === 'sdrplay' || active === 'rtlsdr' || active === 'tcp');
+   ['id-soft-sdr-SOFT_IQ_CF', 'id-soft-sdr-SOFT_IQ_SR'].forEach(function(fid) {
+      var inp = document.getElementById(fid);
+      var field = inp ? inp.closest('.ui-admin-control-field') : null;
+      if (field) {
+         if (show_cf_sr) field.classList.remove('w3-hide');
+         else field.classList.add('w3-hide');
+      }
+   });
+
+   // Show only presets matching the active source
+   var presets_wrap = document.getElementById('id-soft-sdr-presets');
+   if (presets_wrap) {
+      var btns = presets_wrap.querySelectorAll('[data-preset-for]');
+      var visible_cnt = 0;
+      for (var i = 0; i < btns.length; i++) {
+         var match = (btns[i].getAttribute('data-preset-for') === active);
+         if (match) {
+            btns[i].classList.remove('w3-hide');
+            visible_cnt++;
+         } else {
+            btns[i].classList.add('w3-hide');
+         }
+      }
+      if (visible_cnt > 0) presets_wrap.classList.remove('w3-hide');
+      else presets_wrap.classList.add('w3-hide');
+   }
+}
+
 function soft_sdr_cfg_cb(data)
 {
    soft_sdr_state.loaded = true;
    var rt = data.runtime || {};
    var cfg_map = data.cfg || {};
+   soft_sdr_state.runtime_mode = String(rt.mode || '');
 
    var rt_el = w3_el('id-soft-sdr-runtime');
    if (rt_el) {
       var sr_str = rt.sr ? ((rt.sr >= 1000000) ? (rt.sr / 1e6).toFixed(2) + ' MSPS' : (rt.sr / 1e3).toFixed(0) + ' kSPS') : '?';
-      var cf_str = rt.cf ? (rt.cf / 1e6).toFixed(3) + ' MHz' : '?';
+      var cf_str = rt.cf ? (rt.cf / 1e6).toFixed(3) + ' MHz' : '0–30.72 MHz';
       rt_el.innerHTML =
          'Active: <b>' + kiwi_clean_html(String(rt.mode || 'Unknown')) + '</b> · ' +
          'CF <b>' + cf_str + '</b> · SR <b>' + sr_str + '</b> · ' +
@@ -4037,6 +4101,8 @@ function soft_sdr_cfg_cb(data)
       var el = w3_el('id-soft-sdr-' + k);
       if (el) el.value = String(cfg_map[k]);
    });
+
+   soft_sdr_update_visibility();
 }
 
 function soft_sdr_save(do_restart)
