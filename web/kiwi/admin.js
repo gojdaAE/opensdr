@@ -1270,8 +1270,8 @@ function update_html()
                   'On', 'Off', 'adm.update_install', adm.update_install, 'admin_radio_YN_cb')
             ) +
             w3_div('ui-admin-update-policy-note',
-               'Alpha checks the newest release. Stable checks the latest tested release. ' +
-               'Auto download caches an available package; Auto install extracts it to the SD card.')
+               'Updates are fetched from GitHub Releases (github.com/gojdaAE/opensdr). ' +
+               'Stable checks latest release; Alpha also includes pre-releases. Config and opensdr.conf are preserved.')
          ),
          'ui-admin-section-wide');
 
@@ -1281,9 +1281,9 @@ function update_html()
          admin_section('Update status', 'Current update activity', status, 'ui-admin-section-wide') +
          result +
          settings +
-         admin_section('Previous releases',
-            'Install a release package already cached on the SD card.',
-            w3_button_path('w3-aqua', 'id-update-previous-releases', 'Previous Releases',
+         admin_section('GitHub releases',
+            'Browse and install or roll back to any published OpenSDR release from GitHub.',
+            w3_button_path('w3-aqua', 'id-update-previous-releases', 'Load GitHub Releases',
                'update_previous_releases_cb') +
             w3_div('id-release-picker ui-admin-release-picker w3-margin-T-16 w3-hide'),
             'ui-admin-section-wide') +
@@ -1377,8 +1377,8 @@ function update_primary_cb()
    if (update_primary_mode == 'restart') {
       update_primary_set('restarting');
       update_progress(false);
-      ext_send('SET reboot');
-      wait_then_reload_page(45, 'Rebooting OpenSDR');
+      ext_send('SET restart');
+      wait_then_reload_page(10, 'Restarting OpenSDR');
    }
 }
 
@@ -1426,9 +1426,9 @@ function update_status_cb(status)
          return '<li>'+ update_escape_html(change) +'</li>';
       }).join('');
       result.innerHTML =
-         '<div><b>Installed version:</b> v'+ status.vmaj +'.'+ status.vmin +'</div>' +
-         '<div><b>New version:</b> v'+ status.pmaj +'.'+ status.pmin +
-         (status.release_date? ' ('+ update_escape_html(status.release_date) +')' : '') +'</div>' +
+         '<div><b>Installed version:</b> '+ kiwi_fmt_ver(status.vmaj, status.vmin) +'</div>' +
+         '<div><b>New version:</b> '+ kiwi_fmt_ver(status.pmaj, status.pmin) +
+         (status.release_date? ' — '+ update_escape_html(status.release_date) : '') +'</div>' +
          (status.release_filename? '<div>'+ update_escape_html(status.release_filename) +'</div>' : '') +
          '<div id="id-update-result-progress" class="ui-admin-update-result-progress">Ready to install</div>' +
          (changes? '<h4>Changes</h4><ul>'+ changes +'</ul>' : '');
@@ -1480,14 +1480,12 @@ function update_release_list_cb(response)
       if (!release || !Array.isArray(release.downloads) || !release.downloads.length)
          return false;
       release.local = local.includes(release.downloads[0].filename);
-      if (!release.local)
-         return false;
       update_release_catalog[id] = release;
-      return /^\d{8}$/.test(id);
-   }).sort().reverse();
+      return /^[A-Za-z0-9._-]+$/.test(id);
+   });
 
    if (!ids.length) {
-      picker.innerHTML = '<span class="w3-text-red">No cached release packages are available on the SD card.</span>';
+      picker.innerHTML = '<span class="w3-text-red">No compatible OpenSDR releases found on GitHub.</span>';
       return;
    }
 
@@ -1501,7 +1499,7 @@ function update_release_list_cb(response)
       '<div id="id-update-release-actions" class="ui-admin-release-actions">' +
          w3_div('ui-admin-update-action-buttons',
             '<button id="id-update-release-install" class="w3-button w3-aqua">Install</button>' +
-            '<button id="id-update-release-reboot" class="w3-button w3-red">Install &amp; reboot</button>') +
+            '<button id="id-update-release-reboot" class="w3-button w3-green">Install &amp; restart</button>') +
       '</div>';
    var list = w3_el('id-update-release-list');
    ids.forEach(function(id) {
@@ -1515,7 +1513,7 @@ function update_release_list_cb(response)
       card.innerHTML =
          '<strong>'+ update_escape_html(release.date || id) +'</strong>' +
          '<span>'+ update_escape_html(download.filename || '') +'</span>' +
-         (release.local? '<em>Available on SD card</em>' : '');
+         (release.local? '<em>Cached locally</em>' : '<em>GitHub Release</em>');
       card.onclick = function() { update_release_select_cb(id); };
       list.appendChild(card);
    });
@@ -1551,17 +1549,17 @@ function update_release_select_cb(release_id)
    details.innerHTML =
       '<div><b>'+ update_escape_html(release.date || id) +'</b> — '+
          update_escape_html(download.filename || '') +'</div>' +
-      (release.local? '<div class="ui-admin-release-local">Available on SD card</div>' : '') +
+      (release.local? '<div class="ui-admin-release-local">Cached locally</div>' : '<div class="ui-admin-release-local">Will download from GitHub</div>') +
       (changes? '<ul>'+ changes +'</ul>' : '');
 }
 
 function update_release_install_cb(reboot)
 {
-   if (!/^\d{8}$/.test(update_selected_release_id || '')) return;
+   if (!/^[A-Za-z0-9._-]+$/.test(update_selected_release_id || '')) return;
    ext_send('SET release_install date='+ update_selected_release_id +' reboot='+ (reboot? 1 : 0));
    w3_el('id-msg-update').innerHTML =
-      w3_icon('', 'fa-refresh fa-spin', 24) + ' Installing release '+ update_selected_release_id;
-   if (reboot) w3_show_block('id-build-reboot');
+      w3_icon('', 'fa-refresh fa-spin', 24) + ' Installing release '+ update_escape_html(update_selected_release_id);
+   if (reboot) wait_then_reload_page(15, 'Updating & restarting OpenSDR');
 }
 
 ////////////////////////////////

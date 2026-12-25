@@ -2603,6 +2603,16 @@ function config_cb(rx_chans, gps_chans, serno, pub, port_ext, pvt, port_int, nm,
 	}
 }
 
+function kiwi_fmt_ver(maj, min)
+{
+   maj = +maj;
+   min = +min;
+   if (maj >= 0 && maj < 100 && min >= 0) {
+      return 'v'+ maj +'.'+ Math.floor(min / 100) +'.'+ (min % 100);
+   }
+   return 'v'+ maj +'.'+ min;
+}
+
 function update_cb(fail_reason, pending, in_progress, rx_chans, gps_chans, vmaj, vmin, pmaj, pmin,
    build_date, build_time, msg_txt, release_date, release_filename, release_changes, restart_required, last_check)
 {
@@ -2620,13 +2630,13 @@ function update_cb(fail_reason, pending, in_progress, rx_chans, gps_chans, vmaj,
 
 	if (msg_update) {
 		var s;
-		s = 'Installed version: v'+ vmaj +'.'+ vmin +', built '+ build_date +' '+ build_time;
+		s = 'Installed version: '+ kiwi_fmt_ver(vmaj, vmin) +', built '+ build_date +' '+ build_time;
       if (release_date) {
          var escape_html = function(value) {
             return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;')
                .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
          };
-         s += '<br>Latest release: '+ escape_html(release_date);
+         s += '<br>Latest GitHub release: '+ escape_html(release_date);
          if (release_filename)
             s += ' ('+ escape_html(release_filename) +')';
       }
@@ -2634,13 +2644,13 @@ function update_cb(fail_reason, pending, in_progress, rx_chans, gps_chans, vmaj,
 		   var r;
 		   switch (fail_reason) {
 			   case 1: r = 'Filesystem is FULL!'; break;
-			   case 2: r = 'No Internet connection? (can\'t ping 1.1.1.1 or 8.8.8.8)'; break;
+			   case 2: r = 'No Internet connection?'; break;
 			   case 3: r = 'No connection to github.com?'; break;
 			   case 4: r = 'Git clone damaged!'; break;
-			   case 5: r = 'Unable to retrieve valid version information from the update server'; break;
-			   case 6: r = 'Unable to download one or more update files'; break;
-			   case 7: r = 'Downloaded update files failed checksum verification'; break;
-			   case 8: r = 'Unable to install update files to the SD card'; break;
+			   case 5: r = 'Unable to retrieve release information from GitHub (check repo visibility / GITHUB_TOKEN)'; break;
+			   case 6: r = 'Unable to download release archive from GitHub'; break;
+			   case 7: r = 'Downloaded release archive failed SHA-256 verification'; break;
+			   case 8: r = 'Unable to extract or stage updated OpenSDR binary'; break;
 			   default: r = 'Unknown reason, code='+ fail_reason; break;
 			}
 			s += '<br>'+ r;
@@ -2650,18 +2660,20 @@ function update_cb(fail_reason, pending, in_progress, rx_chans, gps_chans, vmaj,
 	      w3_hide('id-build-reboot');
 		} else
 		if (in_progress) {
-			s += '<br>Update to version v'+ + pmaj +'.'+ pmin +' in progress';
+			s += '<br>Update to version '+ kiwi_fmt_ver(pmaj, pmin) +' in progress';
 		} else
 		if (pending) {
 			s += '<br>Update check pending';
 		} else
 		if (pmaj == -1) {
-			s += '<br>Error determining the latest version -- check log';
+			s += '<br>Click "Check for updates" to query GitHub Releases';
 		} else {
 			if (vmaj == pmaj && vmin == pmin)
 				s += '<br>Running the most current version';
+			else if (pmaj > vmaj || (pmaj == vmaj && pmin > vmin))
+				s += '<br>Available version: '+ kiwi_fmt_ver(pmaj, pmin);
 			else
-				s += '<br>Available version: v'+ pmaj +'.'+ pmin;
+				s += '<br>Running newer version than latest GitHub release ('+ kiwi_fmt_ver(pmaj, pmin) +')';
 		}
       if (release_changes) {
          var changes = release_changes.split('\n').map(function(change) {

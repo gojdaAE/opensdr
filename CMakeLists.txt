@@ -477,12 +477,27 @@ else()
     set(RUNTIME_SAMPLES_DIR "/media/mmcblk0p1/config/samples")
 endif()
 
-# Generate a version file based on year and month day
-file(WRITE ${PROJECT_BINARY_DIR}/version.h
-    "#pragma once\n"
-    "#define VERSION_MAJ ${CURRENT_YEAR}\n"
-    "#define VERSION_MIN ${CURRENT_MONTH_DAY}\n"
-)
+# OpenSDR semantic version (encoded monotonically as maj, min*100+patch for update comparison)
+set(OPENSDR_VERSION_MAJ 1)
+set(OPENSDR_VERSION_MIN 0)
+set(OPENSDR_VERSION_PATCH 1)
+math(EXPR OPENSDR_VERSION_ENCODED_MIN "${OPENSDR_VERSION_MIN} * 100 + ${OPENSDR_VERSION_PATCH}")
+
+if(NATIVE_HARNESS)
+    file(WRITE ${PROJECT_BINARY_DIR}/version.h
+        "#pragma once\n"
+        "#define VERSION_MAJ ${OPENSDR_VERSION_MAJ}\n"
+        "#define VERSION_MIN ${OPENSDR_VERSION_ENCODED_MIN}\n"
+        "#define OPENSDR_VERSION_STR \"v${OPENSDR_VERSION_MAJ}.${OPENSDR_VERSION_MIN}.${OPENSDR_VERSION_PATCH}\"\n"
+    )
+else()
+    # Generate a version file based on year and month day
+    file(WRITE ${PROJECT_BINARY_DIR}/version.h
+        "#pragma once\n"
+        "#define VERSION_MAJ ${CURRENT_YEAR}\n"
+        "#define VERSION_MIN ${CURRENT_MONTH_DAY}\n"
+    )
+endif()
 
 target_compile_definitions(websdr.bin PUBLIC
     KIWI KIWISDR

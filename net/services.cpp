@@ -904,6 +904,28 @@ static size_t WriteToBuffer(void *contents, size_t size, size_t nmemb, void *use
     return totalSize;
 }
 
+static struct curl_slist* curl_github_headers(const char* url, bool is_api)
+{
+    struct curl_slist* hdrs = NULL;
+    if (url == NULL) return NULL;
+    bool is_gh_api = (strncmp(url, "https://api.github.com/", 23) == 0);
+    bool is_gh = is_gh_api || (strncmp(url, "https://github.com/", 19) == 0);
+    if (!is_gh) return NULL;
+
+    if (is_gh_api && is_api) {
+        hdrs = curl_slist_append(hdrs, "Accept: application/vnd.github+json");
+        hdrs = curl_slist_append(hdrs, "X-GitHub-Api-Version: 2022-11-28");
+    }
+    const char* tok = getenv("OPENSDR_GITHUB_TOKEN");
+    if (!tok || !tok[0]) tok = getenv("GITHUB_TOKEN");
+    if (tok && tok[0]) {
+        char auth_hdr[512];
+        snprintf(auth_hdr, sizeof(auth_hdr), "Authorization: Bearer %s", tok);
+        hdrs = curl_slist_append(hdrs, auth_hdr);
+    }
+    return hdrs;
+}
+
 kstr_t* curl_get(const char* url, long timeout_s, int *status)
 {
     CURL *curl;
@@ -924,16 +946,20 @@ kstr_t* curl_get(const char* url, long timeout_s, int *status)
     // Set the URL for the operation
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
 
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WriteToBuffer);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ret);
 
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "OpenSDR-Updater/1.0");
+    struct curl_slist* hdrs = curl_github_headers(url, true);
+    if (hdrs) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdrs);
 
     // Enforce IPv4 usage
     curl_easy_setopt(curl, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
 
-    // Set timeout to 5 seconds
+    // Set timeout
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_s);
 
     // Perform the request
@@ -949,6 +975,7 @@ kstr_t* curl_get(const char* url, long timeout_s, int *status)
         }
     }
 
+    if (hdrs) curl_slist_free_all(hdrs);
     curl_easy_cleanup(curl);
 
     *status = rc;
@@ -1040,8 +1067,12 @@ int curl_get_file_resume(const char* url, const char* output_filename, long time
 
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, fp);
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "OpenSDR-Updater/1.0");
+    struct curl_slist* hdrs = curl_github_headers(url, false);
+    if (hdrs) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdrs);
     curl_easy_setopt(curl, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_s);
     if (offset != 0)
@@ -1052,6 +1083,7 @@ int curl_get_file_resume(const char* url, const char* output_filename, long time
         lprintf("CURL: download %s failed: %s\n", url, curl_easy_strerror(res));
     }
 
+    if (hdrs) curl_slist_free_all(hdrs);
     fclose(fp);
     curl_easy_cleanup(curl);
     if (res == CURLE_OK)
