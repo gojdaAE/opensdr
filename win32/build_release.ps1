@@ -5,6 +5,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$BuildWin = Join-Path $RepoRoot "build-win"
 $DistWin  = Join-Path $RepoRoot "dist-win"
 $UnixCfg  = Join-Path $RepoRoot "unix_env\kiwi.config"
 $DistTpl  = Join-Path $PSScriptRoot "dist"
@@ -13,10 +14,16 @@ if (-not $OutZip) {
     $OutZip = Join-Path $RepoRoot "OpenSDR-win64.zip"
 }
 
-$ExePath = Join-Path $DistWin "websdr.exe"
+$ExePath = Join-Path $BuildWin "websdr.exe"
 if (-not (Test-Path -LiteralPath $ExePath)) {
-    throw "websdr.exe not found in $DistWin. Build and deploy first."
+    $ExePath = Join-Path $DistWin "websdr.exe"
 }
+if (-not (Test-Path -LiteralPath $ExePath)) {
+    throw "websdr.exe not found in $BuildWin or $DistWin. Build first."
+}
+$exeHash = (Get-FileHash -LiteralPath $ExePath -Algorithm SHA256).Hash.Substring(0, 12)
+$exeTime = (Get-Item -LiteralPath $ExePath).LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss")
+Write-Host "Using binary: $ExePath (modified $exeTime, sha256=$exeHash...)" -ForegroundColor Cyan
 
 $Stage = Join-Path ([System.IO.Path]::GetTempPath()) ("opensdr_pkg_" + [System.Guid]::NewGuid().ToString("N"))
 $PkgDir = Join-Path $Stage "OpenSDR"
@@ -25,7 +32,12 @@ New-Item -ItemType Directory -Force -Path $PkgCfg | Out-Null
 
 try {
     # 1. Binary + runtime DLLs (MSYS2 UCRT64 + rtlsdr.dll / libusb-1.0.dll if present)
-    Copy-Item -LiteralPath $ExePath -Destination (Join-Path $PkgDir "websdr.exe")
+    $stagedExe = Join-Path $PkgDir "websdr.exe"
+    Copy-Item -LiteralPath $ExePath -Destination $stagedExe
+    $stripBin = "C:\msys64\ucrt64\bin\strip.exe"
+    if (Test-Path -LiteralPath $stripBin) {
+        & $stripBin --strip-unneeded $stagedExe
+    }
     Get-ChildItem -LiteralPath $DistWin -Filter "*.dll" | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $PkgDir $_.Name)
     }
