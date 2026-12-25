@@ -1,14 +1,18 @@
 # OpenSDR (Native Multi-User WebSDR Server)
 
-Нативный кроссплатформенный (**Windows x64** и **Linux x86_64 / ARM64**) веб-приёмник с программным Soft-FPGA, прямой поддержкой **RX-888 MkII** (USB 3.0, прямой 16-бит АЦП **0–32 МГц**), **SDRplay API v3** (RSP1 / MSI.SDR / RSP1A / RSPdx), **RTL-SDR** (RTL2832U / RTL-SDR Blog V3 & V4), приёмом сырого IQ по **TCP** (GNU Radio / SoapySDR) и общим по-зумовым FFT-водопадом на **100+ одновременных пользователей**.
+Нативный кроссплатформенный (**Windows x64** и **Linux x86_64 / ARM64**) веб-приёмник с программным Soft-FPGA, прямой поддержкой **RX-888 MkII**, **SDRplay API v3**, **RTL-SDR** (не проверено на реальном железе), приёмом сырого IQ по **TCP** (GNU Radio / SoapySDR) и общим FFT-водопадом на **100+ одновременных пользователей**.
 
 Репозиторий проекта: [github.com/gojdaAE/opensdr](https://github.com/gojdaAE/opensdr)
 
+Кратко: взяты исходники [RaspSDR/server](https://github.com/RaspSDR/server), снято ограничение WF_FPS_MAX, исправлены проблемы рендера WF, исправлен режим Audio FFT, исправлена проблема попадания в полосу тех сигналов, которых там быть не должно. Водопад переделан так, что он генерируется не под каждого юзера, а в общем и для всех, что позволило почти полностью снять ограничение на количество юзеров, на данный момент поддерживается до 128 юзеров. (За глаза любому вебсдру?). Сделан порт под win64. Вырезана консоль, подправлен фронтенд.
+
+
+
 ## Основные возможности
 
-- **Нативный Windows x64 (`websdr.exe`) и Linux (`websdr.bin`, x86_64 / ARM64)** — никаких виртуальных машин, Docker или костылей, общий код и единый формат конфигурации `opensdr.conf`.
+- **Нативный Windows x64 (`websdr.exe`) и Linux (`websdr.bin`, x86_64 / ARM64)**.
 - **Прямой RX-888 MkII USB 3.0 мост (`SDDC_FX3.img` + `libusb-1.0.dll` в комплекте)** — автоматическая загрузка прошивки FX3 в RAM (`04b4:00f3 → 04b4:00f1`), полный КВ-диапазон **0–32 МГц** (`64 MSPS` / `64.8 MSPS` / `32 MSPS`), DAT-31 аттенюатор `0..31.5 дБ`, AD8370 VGA, PGA, Dither, Randomizer, HF Bias-T.
-- **Прямой SDRplay API v3 мост** — до `10 MSPS` (BULK USB, 0 дропов), ручной IFGR/LNA или AGC, выбор антенны, MW/FM & DAB Notch, Bias-T, PPM.
+- **Прямой SDRplay API v3 мост** — до `10 MSPS`, ручной IFGR/LNA или AGC, выбор антенны, MW/FM & DAB Notch, Bias-T, PPM.
 - **Прямой RTL-SDR мост (`rtlsdr.dll` в комплекте)** — до `3.2 MSPS` (`2.048` / `2.4 MSPS` оптимально), ручное/авто усиление, Direct Sampling (`Q-branch` для КВ на Blog V3; `0` для Blog V4), RTL AGC, PPM, Bias-T.
 - **TCP IQ вход** (`cf32` / `cs16`, `48 kSPS .. 10 MSPS`) — подключение из GNU Radio, SoapySDR или любого IQ-стримера + встроенная RF-песочница при отсутствии железа.
 - **Общий по-зумовый FFT водопада (`SOFT_WF_PYRAMID=1`)** — отдельный точный Blackman-Harris (`-92 дБ`) FFT на каждый активный зум `z0..z13`, выдерживает **100+ пользователей с водопадами при ~20–25% загрузки Ryzen 5 5600**.
@@ -136,3 +140,4 @@ chmod +x linux/install_deps.sh linux/build_linux.sh linux/run_opensdr.sh
 ## Базовый проект и лицензия
 
 Основано на открытом проекте [RaspSDR/server](https://github.com/RaspSDR/server) (Web-888 / KiwiSDR). См. [_LICENSE](_LICENSE) и [_COPYRIGHT](_COPYRIGHT).
+
