@@ -10,7 +10,11 @@ WEBSDR_HARNESS_PORT=8073
 # Источник IQ: auto (SDRplay -> RX-888 MkII -> RTL-SDR -> TCP -> synth), rx888, sdrplay, rtlsdr, tcp, synth
 SOFT_IQ_SRC=auto
 
+# Режим шкалы частот: auto (авто по SOFT_IQ_CF), hf (0..30.72 MHz), vhf (30..300 MHz), uhf (300..1700 MHz)
+SOFT_IQ_BAND=auto
+
 # Центральная частота (Гц) и частота дискретизации (Гц)
+# HF: 8000000 | VHF 2m: 145000000 | VHF Airband: 125000000 | UHF 70cm/LPD: 433920000
 # SDRplay: до 10000000 (10 MSPS) | RTL-SDR: 2048000 / 2400000 (до 3.2 MSPS)
 SOFT_IQ_CF=8000000
 SOFT_IQ_SR=10000000

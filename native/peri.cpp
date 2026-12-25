@@ -31,6 +31,8 @@
 #include "rx888_bridge.h"
 #include "sdrplay_bridge.h"
 
+extern double freq_offset_kHz;
+
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -1919,7 +1921,8 @@ void fpga_rxfreq(int rx_chan, uint64_t freq)
 {
     if (rx_chan < 0 || rx_chan >= kMaxSoftRx) return;
     const double adc_clk = static_cast<double>(ADC_CLOCK_TYP);
-    const double hz = (static_cast<double>(freq) / kPow2_48) * adc_clk;
+    const double rf_off_hz = g_fpga.active_is_real.load(std::memory_order_relaxed) ? 0.0 : (freq_offset_kHz * 1000.0);
+    const double hz = (static_cast<double>(freq) / kPow2_48) * adc_clk + rf_off_hz;
     g_fpga.rx_freq_hz[rx_chan].store(hz, std::memory_order_relaxed);
 }
 
@@ -2012,7 +2015,8 @@ int fpga_wf_param(int wf_chan, int decimate, uint64_t freq)
         static std::atomic<int> wf_log_cnt{0};
         if (wf_log_cnt.fetch_add(1) < 10) {
             const double adc_clk = static_cast<double>(ADC_CLOCK_TYP);
-            const double f_khz = (static_cast<double>(freq) / kPow2_48) * adc_clk / 1000.0;
+            const double rf_off_khz = g_fpga.active_is_real.load(std::memory_order_relaxed) ? 0.0 : freq_offset_kHz;
+            const double f_khz = (static_cast<double>(freq) / kPow2_48) * adc_clk / 1000.0 + rf_off_khz;
             printf("opensdr: wf_param ch=%d decim=%d (div=%d -> R=%d) f_off=%.3f kHz\n",
                    wf_chan, decimate, g_fpga.cfg.wf_decim_div,
                    std::max(1, decimate / g_fpga.cfg.wf_decim_div), f_khz);
@@ -2057,7 +2061,8 @@ void fpga_read_wf(int wf_chan, void* buf, uint32_t size)
     const int decim_raw = std::max(1, w.decim.load(std::memory_order_relaxed));
     const int R = std::max(1, decim_raw / g_fpga.cfg.wf_decim_div);
     const double fs_wf = adc_clk / static_cast<double>(R);
-    const double f_off = (static_cast<double>(w.i_offset.load(std::memory_order_relaxed)) / kPow2_48) * adc_clk;
+    const double rf_off_hz = g_fpga.active_is_real.load(std::memory_order_relaxed) ? 0.0 : (freq_offset_kHz * 1000.0);
+    const double f_off = (static_cast<double>(w.i_offset.load(std::memory_order_relaxed)) / kPow2_48) * adc_clk + rf_off_hz;
 
     const double fs_in = g_fpga.active_sr.load(std::memory_order_relaxed);
     const double cf_in = g_fpga.active_cf.load(std::memory_order_relaxed);
@@ -2137,7 +2142,8 @@ bool fpga_read_wf_pwr(int rx_chan, int zoom, int decim, uint64_t i_offset,
         }
     }
 
-    const double f_off = (static_cast<double>(i_offset) / kPow2_48) * adc_clock_hz;
+    const double rf_off_hz = frame->is_real ? 0.0 : (freq_offset_kHz * 1000.0);
+    const double f_off = (static_cast<double>(i_offset) / kPow2_48) * adc_clock_hz + rf_off_hz;
 
     const int N = frame->n_fft;
     const int n_pwr_bins = frame->n_bins;
@@ -2251,6 +2257,7 @@ struct SoftSdrKeyDef {
 static const SoftSdrKeyDef kSoftSdrKeys[] = {
     { "WEBSDR_HARNESS_PORT",  "8073",     "Web UI port" },
     { "SOFT_IQ_SRC",          "auto",     "auto (SDRplay -> RX-888 MkII -> RTL-SDR -> TCP -> synth), rx888, sdrplay, rtlsdr, tcp, synth" },
+    { "SOFT_IQ_BAND",         "auto",     "Band scale mode: auto (by CF), hf (0..30.72 MHz), vhf (30..300 MHz), uhf (300..1700 MHz)" },
     { "SOFT_IQ_CF",           "8000000",  "Center frequency (Hz)" },
     { "SOFT_IQ_SR",           "10000000", "Sample rate (Hz)" },
     { "SOFT_IQ_RX_CHANS",     "100",      "RX audio channels (1..128)" },
@@ -2402,6 +2409,7 @@ void fpga_soft_sdr_get_json(char* buf, size_t buf_size)
     out += "\"mode\":\"" + std::string(rt_mode) + "\",";
     out += "\"sr\":" + std::to_string(static_cast<long long>(std::llround(g_fpga.active_sr.load()))) + ",";
     out += "\"cf\":" + std::to_string(static_cast<long long>(std::llround(g_fpga.active_cf.load()))) + ",";
+    out += "\"scale_off_khz\":" + std::to_string(static_cast<long long>(std::llround(freq_offset_kHz))) + ",";
     out += "\"rx_chans\":" + std::to_string(rx_chans) + ",";
     out += "\"wf_chans\":" + std::to_string(wf_chans) + ",";
     out += "\"pyr\":" + std::to_string(g_fpga.cfg.wf_pyramid ? 1 : 0) + ",";
@@ -2571,3 +2579,55 @@ void native_init_runtime() {
 #else
 void native_init_runtime() {}
 #endif
+
+double fpga_soft_sdr_active_cf_hz() {
+    if (g_fpga.initialized.load()) {
+        if (g_fpga.active_is_real.load(std::memory_order_relaxed)) return 0.0;
+        return g_fpga.cfg.ext_cf;
+    }
+    const char* src = getenv("SOFT_IQ_SRC");
+    if (src && strcasecmp(src, "rx888") == 0) return 0.0;
+    return env_double("SOFT_IQ_CF", 8000000.0);
+}
+
+double fpga_soft_sdr_active_sr_hz() {
+    if (g_fpga.initialized.load()) {
+        double sr = g_fpga.active_sr.load(std::memory_order_relaxed);
+        return (sr > 0.0) ? sr : g_fpga.cfg.ext_sr;
+    }
+    return env_double("SOFT_IQ_SR", 10000000.0);
+}
+
+double fpga_soft_sdr_scale_offset_khz() {
+    const char* src = getenv("SOFT_IQ_SRC");
+    const bool is_real = (g_fpga.initialized.load() && g_fpga.active_is_real.load(std::memory_order_relaxed))
+                      || (src && strcasecmp(src, "rx888") == 0);
+    if (is_real) return 0.0;
+
+    const char* band_env = getenv("SOFT_IQ_BAND");
+    const char* band = (band_env && band_env[0]) ? band_env : "auto";
+    if (strcasecmp(band, "hf") == 0) return 0.0;
+
+    const double cf_hz = fpga_soft_sdr_active_cf_hz();
+    const double sr_hz = fpga_soft_sdr_active_sr_hz();
+    const double half_sr = 0.5 * std::min<double>(sr_hz, 20000000.0);
+    auto center_off_khz = [](double f_hz) -> double {
+        double mhz = std::floor((f_hz - 15000000.0) / 1000000.0);
+        if (mhz < 0.0) mhz = 0.0;
+        return mhz * 1000.0;
+    };
+
+    if (strcasecmp(band, "vhf") == 0) {
+        if (cf_hz - half_sr >= 130000000.0 && cf_hz + half_sr <= 160720000.0) return 130000.0;
+        if (cf_hz >= 28000000.0) return center_off_khz(cf_hz);
+        return 130000.0;
+    }
+    if (strcasecmp(band, "uhf") == 0) {
+        if (cf_hz - half_sr >= 420000000.0 && cf_hz + half_sr <= 450720000.0) return 420000.0;
+        if (cf_hz >= 28000000.0) return center_off_khz(cf_hz);
+        return 420000.0;
+    }
+    // auto: keep HF 0..30.72 MHz when CF + SR/2 fits inside 30.72 MHz, otherwise center around CF
+    if (cf_hz + half_sr <= 30720000.0) return 0.0;
+    return center_off_khz(cf_hz);
+}

@@ -56,4 +56,7 @@ extern bool fpga_read_wf_pwr(int rx_chan, int zoom, int decim, uint64_t i_offset
                              int interp_mode, int req_fps, float* pwr_out);
 extern void fpga_soft_sdr_get_json(char* buf, size_t buf_size);
 extern bool fpga_soft_sdr_save_kv(const char* kv_lines, char* err_buf, size_t err_size);
+extern double fpga_soft_sdr_scale_offset_khz();
+extern double fpga_soft_sdr_active_cf_hz();
+extern double fpga_soft_sdr_active_sr_hz();
 #endif

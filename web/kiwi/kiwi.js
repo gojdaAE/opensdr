@@ -462,6 +462,11 @@ function kiwi_get_init_settings()
 	var init_f = (init_frequency == undefined)? 7020 : init_frequency;
 	init_f = ext_get_cfg_param('init.freq', init_f, EXT_NO_SAVE);
 	init_frequency = override_freq? override_freq : init_f;
+	var scale_lo = kiwi.freq_offset_kHz || 0;
+	var scale_hi = scale_lo + 30720;
+	if (!isNumber(init_frequency) || init_frequency < scale_lo || init_frequency > scale_hi) {
+	   init_frequency = (isNumber(init_f) && init_f >= scale_lo && init_f <= scale_hi)? init_f : (scale_lo + 15000);
+	}
 
 	var init_m = ext_get_cfg_param('init.mode', init_mode || 'lsb', EXT_NO_SAVE);
 	console.log('INIT init_mode='+ init_mode +' init.mode='+ init_m +' override_mode='+ override_mode);

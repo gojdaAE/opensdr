@@ -5876,8 +5876,7 @@ function freq_field_width()
    
    // limit to 9 characters max: 12345.789 or 123456.89
    var limit = 100e3 - 62.5e3;
-   //var width = (kiwi.freq_offset_kHz >= limit)? 6.5 : ((cfg.show_1Hz || url_1Hz)? 6.5 : 6);
-   var width = (kiwi.freq_offset_kHz >= limit)? 6.25 : ((cfg.show_1Hz || url_1Hz)? 6.25 : 5.75);
+   var width = (kiwi.freq_offset_kHz >= 970e3)? 7.0 : ((kiwi.freq_offset_kHz >= limit)? 6.25 : ((cfg.show_1Hz || url_1Hz)? 6.25 : 5.75));
    return (width +'em');
 }
 
@@ -6998,6 +6997,26 @@ function bands_addl_info(isAdmin)
    
    var _dxcfg = dx_cfg_db();
    if (!_dxcfg) return;
+   if (!_dxcfg._opensdr_vhf_uhf_added && isArray(_dxcfg.bands)) {
+      _dxcfg._opensdr_vhf_uhf_added = true;
+      var vhf_uhf_bands = [
+         { min: 87500,  max: 108000, name: 'FM BC',    svc: 'B', itu: 0, sel: '100000nbfmz5', chan: 0 },
+         { min: 118000, max: 137000, name: 'Airband',  svc: 'N', itu: 0, sel: '125000amz5',   chan: 0 },
+         { min: 137000, max: 138000, name: 'NOAA/WX',  svc: 'U', itu: 0, sel: '137500nbfmz9', chan: 0 },
+         { min: 144000, max: 148000, name: '2m',       svc: 'A', itu: 0, sel: '145500nbfmz7', chan: 0 },
+         { min: 156000, max: 162050, name: 'Marine',   svc: 'M', itu: 0, sel: '156800nbfmz7', chan: 0 },
+         { min: 240000, max: 270000, name: 'Satcom',   svc: 'U', itu: 0, sel: '255550nbfmz6', chan: 0 },
+         { min: 430000, max: 440000, name: '70cm',     svc: 'A', itu: 0, sel: '433500nbfmz6', chan: 0 },
+         { min: 433075, max: 434775, name: 'LPD 433',  svc: 'I', itu: 0, sel: '433920nbfmz8', chan: 0 },
+         { min: 446000, max: 446200, name: 'PMR 446',  svc: 'I', itu: 0, sel: '446006nbfmz10', chan: 0 },
+         { min: 462550, max: 467725, name: 'FRS/GMRS', svc: 'I', itu: 0, sel: '462562nbfmz7', chan: 0 },
+         { min: 868000, max: 869650, name: 'ISM 868',  svc: 'I', itu: 0, sel: '868300nbfmz8', chan: 0 }
+      ];
+      vhf_uhf_bands.forEach(function(vb) {
+         var exists = _dxcfg.bands.some(function(b) { return b && b.min === vb.min && b.max === vb.max; });
+         if (!exists) _dxcfg.bands.push(vb);
+      });
+   }
    var _kiwi_bands = kiwi_bands_db(dx.INIT_BANDS_YES);
 
 	for (i=0; i < _dxcfg.bands.length; i++) {

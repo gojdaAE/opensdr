@@ -282,8 +282,14 @@ bool rtlsdr_bridge_start(const RtlsdrConfig& cfg, double* out_actual_sr_hz)
         req_sr = 1024000.0;
     }
 
-    if (cfg.direct_sampling > 0 && g_rtl.api.set_direct_sampling) {
-        int ds = std::min(2, cfg.direct_sampling);
+    int eff_direct = cfg.direct_sampling;
+    if (eff_direct > 0 && cfg.cf_hz >= 29000000.0) {
+        printf("rtlsdr: VHF/UHF CF=%.3f MHz >= 29 MHz -> forcing Quadrature mode (direct_sampling=0)\n",
+               cfg.cf_hz / 1e6);
+        eff_direct = 0;
+    }
+    if (eff_direct > 0 && g_rtl.api.set_direct_sampling) {
+        int ds = std::min(2, eff_direct);
         g_rtl.api.set_direct_sampling(dev, ds);
     } else if (g_rtl.api.set_direct_sampling) {
         g_rtl.api.set_direct_sampling(dev, 0);

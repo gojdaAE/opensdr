@@ -3657,10 +3657,17 @@ function soft_sdr_html()
                ['tcp', 'TCP IQ (GNU Radio / SoapySDR)'],
                ['synth', 'Synthetic Sandbox']
             ], 'soft_sdr_update_visibility()'), 'Режим выбора источника сигнала') +
+         soft_sdr_field('id-soft-sdr-SOFT_IQ_BAND', 'Band Mode (Scale)',
+            soft_sdr_select('SOFT_IQ_BAND', [
+               ['auto', 'Auto (by Center Frequency)'],
+               ['hf', 'HF (0–30.72 MHz)'],
+               ['vhf', 'VHF (30–300 MHz · Airband / 2m / NOAA)'],
+               ['uhf', 'UHF (300–1700 MHz · 70cm / LPD / PMR)']
+            ], 'soft_sdr_band_change()'), 'Автоматически сдвигает шкалу частот и стартовую частоту под выбранный диапазон') +
          soft_sdr_field('id-soft-sdr-WEBSDR_HARNESS_PORT', 'Web UI Port',
             soft_sdr_input('WEBSDR_HARNESS_PORT', '8073', 'number'), 'HTTP / WebSocket порт сервера') +
          soft_sdr_field('id-soft-sdr-SOFT_IQ_CF', 'Center Frequency (Hz)',
-            soft_sdr_input('SOFT_IQ_CF', '8000000', 'number'), 'Центральная частота, Гц (напр. 8000000 = 8 МГц)') +
+            soft_sdr_input('SOFT_IQ_CF', '8000000', 'number'), 'Центральная частота, Гц (HF: 8000000, VHF: 145000000, UHF: 433920000)') +
          soft_sdr_field('id-soft-sdr-SOFT_IQ_SR', 'Sample Rate (Hz)',
             soft_sdr_input('SOFT_IQ_SR', '10000000', 'number'), 'Частота дискретизации IQ, Гц') +
          soft_sdr_field('id-soft-sdr-SOFT_IQ_RX_CHANS', 'RX Audio Channels',
@@ -3670,11 +3677,21 @@ function soft_sdr_html()
       '</div>' +
       '<div id="id-soft-sdr-presets" class="ui-soft-sdr-presets">' +
          '<span class="ui-label">Presets:</span>' +
-         '<button type="button" class="w3-btn ui-button" data-preset-for="sdrplay" onclick="soft_sdr_preset(5000000, 10000000)">0–10 МГц (10M)</button>' +
-         '<button type="button" class="w3-btn ui-button" data-preset-for="sdrplay" onclick="soft_sdr_preset(8000000, 10000000)">3–13 МГц (10M)</button>' +
-         '<button type="button" class="w3-btn ui-button" data-preset-for="rtlsdr" onclick="soft_sdr_preset(7100000, 2400000)">RTL-SDR HF 40m (2.4M)</button>' +
-         '<button type="button" class="w3-btn ui-button" data-preset-for="rtlsdr" onclick="soft_sdr_preset(14100000, 2048000)">RTL-SDR 20m (2.048M)</button>' +
-         '<button type="button" class="w3-btn ui-button" data-preset-for="tcp" onclick="soft_sdr_preset(9995000, 48000)">TCP 48 kSPS</button>' +
+         '<button type="button" class="w3-btn ui-button" data-preset-for="sdrplay" onclick="soft_sdr_preset(5000000, 10000000, \'hf\')">HF 0–10 МГц (10M)</button>' +
+         '<button type="button" class="w3-btn ui-button" data-preset-for="sdrplay" onclick="soft_sdr_preset(8000000, 10000000, \'hf\')">HF 3–13 МГц (10M)</button>' +
+         '<button type="button" class="w3-btn ui-button" data-preset-for="sdrplay" onclick="soft_sdr_preset(125000000, 10000000, \'vhf\')">VHF Airband 125 МГц</button>' +
+         '<button type="button" class="w3-btn ui-button" data-preset-for="sdrplay" onclick="soft_sdr_preset(145000000, 8000000, \'vhf\')">VHF 2m 145 МГц</button>' +
+         '<button type="button" class="w3-btn ui-button" data-preset-for="sdrplay" onclick="soft_sdr_preset(434000000, 10000000, \'uhf\')">UHF 70cm 434 МГц</button>' +
+         '<button type="button" class="w3-btn ui-button" data-preset-for="sdrplay" onclick="soft_sdr_preset(446000000, 8000000, \'uhf\')">UHF PMR 446 МГц</button>' +
+         '<button type="button" class="w3-btn ui-button" data-preset-for="rtlsdr" onclick="soft_sdr_preset(7100000, 2400000, \'hf\')">HF 40m 7.1 МГц</button>' +
+         '<button type="button" class="w3-btn ui-button" data-preset-for="rtlsdr" onclick="soft_sdr_preset(14100000, 2048000, \'hf\')">HF 20m 14.1 МГц</button>' +
+         '<button type="button" class="w3-btn ui-button" data-preset-for="rtlsdr" onclick="soft_sdr_preset(125000000, 2400000, \'vhf\', 0)">VHF Airband 125 МГц</button>' +
+         '<button type="button" class="w3-btn ui-button" data-preset-for="rtlsdr" onclick="soft_sdr_preset(145000000, 2400000, \'vhf\', 0)">VHF 2m 145 МГц</button>' +
+         '<button type="button" class="w3-btn ui-button" data-preset-for="rtlsdr" onclick="soft_sdr_preset(433920000, 2400000, \'uhf\', 0)">UHF 70cm 433.92 МГц</button>' +
+         '<button type="button" class="w3-btn ui-button" data-preset-for="rtlsdr" onclick="soft_sdr_preset(446000000, 2400000, \'uhf\', 0)">UHF PMR 446 МГц</button>' +
+         '<button type="button" class="w3-btn ui-button" data-preset-for="tcp" onclick="soft_sdr_preset(9995000, 48000, \'hf\')">TCP HF 48 kSPS</button>' +
+         '<button type="button" class="w3-btn ui-button" data-preset-for="tcp" onclick="soft_sdr_preset(145000000, 2400000, \'vhf\')">TCP VHF 145 МГц</button>' +
+         '<button type="button" class="w3-btn ui-button" data-preset-for="tcp" onclick="soft_sdr_preset(433920000, 2400000, \'uhf\')">TCP UHF 433.92 МГц</button>' +
       '</div>';
 
    var sdrplay_body =
@@ -3846,14 +3863,39 @@ function soft_sdr_focus()
    ext_send('ADM soft_sdr_get');
 }
 
-function soft_sdr_preset(cf, sr)
+function soft_sdr_band_change()
+{
+   var el_band = w3_el('id-soft-sdr-SOFT_IQ_BAND');
+   var el_cf = w3_el('id-soft-sdr-SOFT_IQ_CF');
+   var el_dir = w3_el('id-soft-sdr-RTLSDR_DIRECT');
+   if (!el_band || !el_cf) return;
+   var b = String(el_band.value || 'auto').toLowerCase();
+   var cur_cf = parseFloat(el_cf.value) || 0;
+   if (b === 'vhf' && (cur_cf < 30000000 || cur_cf >= 300000000)) {
+      el_cf.value = '145000000';
+      if (el_dir) el_dir.value = '0';
+   } else if (b === 'uhf' && cur_cf < 300000000) {
+      el_cf.value = '433920000';
+      if (el_dir) el_dir.value = '0';
+   } else if (b === 'hf' && cur_cf >= 30000000) {
+      el_cf.value = '8000000';
+   }
+   var st = w3_el('id-soft-sdr-status');
+   if (st) st.innerHTML = 'Режим диапазона: <b>' + b.toUpperCase() + '</b> (CF=' + ((parseFloat(el_cf.value) || 0) / 1e6).toFixed(3) + ' MHz). Нажми <b>Save &amp; Restart</b>.';
+}
+
+function soft_sdr_preset(cf, sr, band, rtl_direct)
 {
    var el_cf = w3_el('id-soft-sdr-SOFT_IQ_CF');
    var el_sr = w3_el('id-soft-sdr-SOFT_IQ_SR');
+   var el_band = w3_el('id-soft-sdr-SOFT_IQ_BAND');
+   var el_dir = w3_el('id-soft-sdr-RTLSDR_DIRECT');
    if (el_cf) el_cf.value = String(cf);
    if (el_sr) el_sr.value = String(sr);
+   if (el_band && band) el_band.value = String(band);
+   if (el_dir && rtl_direct !== undefined) el_dir.value = String(rtl_direct);
    var st = w3_el('id-soft-sdr-status');
-   if (st) st.innerHTML = 'Пресет подставлен: CF=' + (cf / 1e6).toFixed(3) + ' MHz, SR=' + (sr / 1e3).toFixed(0) + ' kSPS. Нажми <b>Save &amp; Restart</b>.';
+   if (st) st.innerHTML = 'Пресет подставлен: ' + (band ? '<b>' + String(band).toUpperCase() + '</b> · ' : '') + 'CF=' + (cf / 1e6).toFixed(3) + ' MHz, SR=' + (sr / 1e3).toFixed(0) + ' kSPS. Нажми <b>Save &amp; Restart</b>.';
 }
 
 function soft_sdr_effective_src()
@@ -3888,9 +3930,9 @@ function soft_sdr_update_visibility()
       else el.classList.add('w3-hide');
    });
 
-   // Hide CF/SR fields when active input is direct-baseband RX-888 or Synthetic
+   // Hide Band/CF/SR fields when active input is direct-baseband RX-888 or Synthetic
    var show_cf_sr = (active === 'sdrplay' || active === 'rtlsdr' || active === 'tcp');
-   ['id-soft-sdr-SOFT_IQ_CF', 'id-soft-sdr-SOFT_IQ_SR'].forEach(function(fid) {
+   ['id-soft-sdr-SOFT_IQ_BAND', 'id-soft-sdr-SOFT_IQ_CF', 'id-soft-sdr-SOFT_IQ_SR'].forEach(function(fid) {
       var inp = document.getElementById(fid);
       var field = inp ? inp.closest('.ui-admin-control-field') : null;
       if (field) {
@@ -3929,8 +3971,12 @@ function soft_sdr_cfg_cb(data)
    if (rt_el) {
       var sr_str = rt.sr ? ((rt.sr >= 1000000) ? (rt.sr / 1e6).toFixed(2) + ' MSPS' : (rt.sr / 1e3).toFixed(0) + ' kSPS') : '?';
       var cf_str = rt.cf ? (rt.cf / 1e6).toFixed(3) + ' MHz' : '0–30.72 MHz';
+      var sc_lo = (rt.scale_off_khz || 0) / 1000.0;
+      var sc_hi = sc_lo + 30.72;
+      var band_lbl = (sc_lo >= 300) ? 'UHF' : ((sc_lo >= 30) ? 'VHF' : 'HF');
       rt_el.innerHTML =
          'Active: <b>' + kiwi_clean_html(String(rt.mode || 'Unknown')) + '</b> · ' +
+         'Band <b>' + band_lbl + ' (' + sc_lo.toFixed(1) + '–' + sc_hi.toFixed(1) + ' MHz)</b> · ' +
          'CF <b>' + cf_str + '</b> · SR <b>' + sr_str + '</b> · ' +
          'Slots <b>' + (rt.rx_chans || 0) + ' RX / ' + (rt.wf_chans || 0) + ' WF</b> · ' +
          'Shared FFT: <b>' + (rt.pyr ? 'ON' : 'OFF') + '</b>';

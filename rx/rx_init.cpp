@@ -144,6 +144,60 @@ void update_freqs(bool* update_cfg) {
     ui_srate = ADC_CLOCK_TYP / 2.0;
     ui_srate_kHz = round(ui_srate / kHz);
     freq_offset_kHz = cfg_default_float("freq_offset", 0, update_cfg);
+#ifdef NATIVE_HARNESS
+    if (ui_srate_kHz > 0.0) {
+        extern double fpga_soft_sdr_scale_offset_khz();
+        extern double fpga_soft_sdr_active_cf_hz();
+        double auto_off_kHz = fpga_soft_sdr_scale_offset_khz();
+        double cf_kHz = fpga_soft_sdr_active_cf_hz() / 1000.0;
+        bool need_shift = false;
+        if (auto_off_kHz > 0.0) {
+            if (cf_kHz > 0.0 && (cf_kHz < freq_offset_kHz + 100.0 || cf_kHz > freq_offset_kHz + ui_srate_kHz - 100.0)) {
+                need_shift = true;
+            }
+        } else {
+            if (freq_offset_kHz != 0.0 && cf_kHz <= ui_srate_kHz) {
+                need_shift = true;
+            }
+        }
+        if (need_shift && freq_offset_kHz != auto_off_kHz) {
+            double prev = freq_offset_kHz;
+            freq_offset_kHz = auto_off_kHz;
+            cfg_set_float("freq_offset", freq_offset_kHz);
+            if (update_cfg) *update_cfg = true;
+            lprintf("opensdr: auto band scale offset %.3f => %.3f kHz (scale %.3f..%.3f MHz, CF=%.3f MHz)\n",
+                    prev, freq_offset_kHz, freq_offset_kHz / 1000.0,
+                    (freq_offset_kHz + ui_srate_kHz) / 1000.0, cf_kHz / 1000.0);
+        }
+        if (update_cfg != NULL) {
+            bool ierr = false;
+            double init_f = cfg_float("init.freq", &ierr, CFG_OPTIONAL);
+            if (ierr || init_f < freq_offset_kHz || init_f > freq_offset_kHz + ui_srate_kHz) {
+                double target_f = (cf_kHz >= freq_offset_kHz && cf_kHz <= freq_offset_kHz + ui_srate_kHz)
+                                ? cf_kHz
+                                : (freq_offset_kHz + ui_srate_kHz * 0.5);
+                if (target_f < 100.0) target_f = 7100.0;
+                cfg_set_float("init.freq", target_f);
+                *update_cfg = true;
+                if (freq_offset_kHz >= 30000.0) {
+                    const char* cur_m = cfg_string("init.mode", NULL, CFG_OPTIONAL);
+                    bool is_ssb = (!cur_m || strcasecmp(cur_m, "lsb") == 0 || strcasecmp(cur_m, "usb") == 0);
+                    if (is_ssb) {
+                        const char* new_m = (target_f >= 117000.0 && target_f <= 137000.0) ? "am" : "nbfm";
+                        cfg_set_string("init.mode", new_m);
+                    }
+                    if (cur_m) cfg_string_free(cur_m);
+                }
+                lprintf("opensdr: adjusted init.freq => %.3f kHz for active scale\n", target_f);
+            }
+            if (need_shift) {
+                cfg_set_int("sdr_hu_lo_kHz", (int)freq_offset_kHz);
+                cfg_set_int("sdr_hu_hi_kHz", (int)(freq_offset_kHz + ui_srate_kHz));
+                *update_cfg = true;
+            }
+        }
+    }
+#endif
     if (update_cfg != NULL && kiwi.airband) {
         double migrated_offset_kHz;
         if (airband_clock_migrate_offset(

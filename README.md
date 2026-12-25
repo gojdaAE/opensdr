@@ -82,6 +82,7 @@
 | --- | --- | --- |
 | `WEBSDR_HARNESS_PORT` | `8073` | Порт HTTP / WebSocket |
 | `SOFT_IQ_SRC` | `auto` | `auto` (SDRplay → RX-888 MkII → RTL-SDR → TCP → Synth), `rx888`, `sdrplay`, `rtlsdr`, `tcp`, `synth` |
+| `SOFT_IQ_BAND` | `auto` | Режим шкалы частот: `auto` (авто по `SOFT_IQ_CF`), `hf` (`0..30.72 МГц`), `vhf` (`30..300 МГц`), `uhf` (`300..1700 МГц`) |
 | `RX888_SR` / `RX888_ATT` / `RX888_GAIN` | `64000000` / `0` / `10` | RX-888 MkII: частота АЦП (`64M`/`64.8M`/`32M`), DAT-31 (`0..31.5 дБ`), AD8370 VGA (`-11..34 дБ`) |
 | `RX888_PGA` / `RX888_DITHER` / `RX888_RAND` | `1` / `1` / `1` | RX-888 MkII: PGA, LTC2208 dither и randomizer (`0`/`1`), `RX888_BIAS_HF=0` |
 | `SOFT_IQ_CF` | `8000000` | Центральная частота в Гц (например `8000000` = 8 МГц) |
