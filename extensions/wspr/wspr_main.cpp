@@ -940,14 +940,14 @@ bool wspr_update_vars_from_config(bool called_at_init_or_restart)
     // manual changes from WSPR admin page.
     
     cfg_default_string("WSPR.callsign", "", &update_cfg);
-    s = (char *) cfg_string("WSPR.callsign", NULL, CFG_REQUIRED);
+    s = (char *) cfg_string("WSPR.callsign", NULL, CFG_OPTIONAL);
     kiwi_ifree(wspr_c.rcall, "wspr_main rcall");
-	wspr_c.rcall = kiwi_str_encode(s);
+	wspr_c.rcall = kiwi_str_encode(s ? s : (char *)"");
 	cfg_string_free(s);
 
     cfg_default_string("WSPR.grid", "", &update_cfg);
-    s = (char *) cfg_string("WSPR.grid", NULL, CFG_REQUIRED);
-	kiwi_strncpy(wspr_c.rgrid, s, LEN_GRID);
+    s = (char *) cfg_string("WSPR.grid", NULL, CFG_OPTIONAL);
+	kiwi_strncpy(wspr_c.rgrid, s ? s : "", LEN_GRID);
 	cfg_string_free(s);
     set_reporter_grid((char *) wspr_c.rgrid);
 
@@ -974,6 +974,8 @@ bool wspr_update_vars_from_config(bool called_at_init_or_restart)
         wspr_c.num_autorun = num_autorun;
         cfg_update_int("WSPR.autorun", num_non_preempt, &update_cfg);
         //printf("WSPR autorun: num_autorun=%d WSPR.autorun=%d(non-preempt) rx_chans=%d\n", num_autorun, num_non_preempt, rx_chans);
+    } else {
+        cfg_default_int("WSPR.autorun", 0, &update_cfg);
     }
 
     wspr_c.GPS_update_grid = cfg_default_bool("WSPR.GPS_update_grid", false, &update_cfg);

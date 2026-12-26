@@ -753,7 +753,7 @@ void rx888_bridge_stop()
         if (x) g_rx888.usb.cancel_transfer(x);
     }
     if (g_rx888.event_thread.joinable()) {
-        g_rx888.event_thread.join();
+        try { g_rx888.event_thread.join(); } catch (...) {}
     }
     for (auto* x : g_rx888.transfers) {
         if (x) g_rx888.usb.free_transfer(x);

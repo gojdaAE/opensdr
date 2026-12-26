@@ -431,8 +431,8 @@ void update_vars_from_config(bool called_at_init) {
 
     // remove old kiwisdr.example.com default
     cfg_default_string("server_url", "", &update_cfg);
-    const char* server_url = cfg_string("server_url", NULL, CFG_REQUIRED);
-    if (strcmp(server_url, "kiwisdr.example.com") == 0) {
+    const char* server_url = cfg_string("server_url", NULL, CFG_OPTIONAL);
+    if (server_url && strcmp(server_url, "kiwisdr.example.com") == 0) {
         cfg_set_string("server_url", "");
         update_cfg = true;
     }
@@ -472,9 +472,9 @@ void update_vars_from_config(bool called_at_init) {
     }
 
     // sdr.hu => rx.kiwisdr.com in status msg
-    char* status_msg = (char*)cfg_string("status_msg", NULL, CFG_REQUIRED);
+    char* status_msg = (char*)cfg_string("status_msg", NULL, CFG_OPTIONAL);
     bool caller_must_free;
-    char* nsm = kiwi_str_replace(status_msg, "sdr.hu", "rx.rx-888.com", &caller_must_free);
+    char* nsm = status_msg ? kiwi_str_replace(status_msg, "sdr.hu", "rx.rx-888.com", &caller_must_free) : NULL;
     if (nsm) {
         nsm = kiwi_str_replace(nsm, "/?top=kiwi", ""); // shrinking, so nsm same memory space
         cfg_set_string("status_msg", nsm);
@@ -484,9 +484,9 @@ void update_vars_from_config(bool called_at_init) {
     cfg_string_free(status_msg);
     status_msg = NULL;
 
-    char* rx_name = (char*)cfg_string("rx_name", NULL, CFG_REQUIRED);
+    char* rx_name = (char*)cfg_string("rx_name", NULL, CFG_OPTIONAL);
     // shrinking, so same memory space
-    nsm = kiwi_str_replace(rx_name, ", ZL/KF6VO, New Zealand", "");
+    nsm = rx_name ? kiwi_str_replace(rx_name, ", ZL/KF6VO, New Zealand", "") : NULL;
     if (nsm) {
         cfg_set_string("rx_name", nsm);
         update_cfg = true;
@@ -494,9 +494,9 @@ void update_vars_from_config(bool called_at_init) {
     cfg_string_free(rx_name);
     rx_name = NULL;
 
-    char* rx_title = (char*)cfg_string("index_html_params.RX_TITLE", NULL, CFG_REQUIRED);
+    char* rx_title = (char*)cfg_string("index_html_params.RX_TITLE", NULL, CFG_OPTIONAL);
     // shrinking, so same memory space
-    nsm = kiwi_str_replace(rx_title, " at <a href='https://www.rx-888.com' target='_blank' onclick='dont_toggle_rx_photo()'>CALLSIGN</a>", "");
+    nsm = rx_title ? kiwi_str_replace(rx_title, " at <a href='https://www.rx-888.com' target='_blank' onclick='dont_toggle_rx_photo()'>CALLSIGN</a>", "") : NULL;
     if (nsm) {
         cfg_set_string("index_html_params.RX_TITLE", nsm);
         update_cfg = true;
@@ -555,18 +555,16 @@ void update_vars_from_config(bool called_at_init) {
     admcfg_default_string("wifi_password", "88888888", &update_admcfg);
 
     // decouple rx.kiwisdr.com and sdr.hu registration
-    bool sdr_hu_register = admcfg_bool("sdr_hu_register", NULL, CFG_REQUIRED);
-    admcfg_bool("kiwisdr_com_register", &err, CFG_OPTIONAL);
-    // never set
-    if (err) {
-        admcfg_set_bool("kiwisdr_com_register", sdr_hu_register);
-        update_admcfg = true;
-    }
+    bool sdr_hu_register = admcfg_default_bool("sdr_hu_register", false, &update_admcfg);
+    bool isPublic = admcfg_default_bool("kiwisdr_com_register", sdr_hu_register, &update_admcfg);
 
     // disable public registration if all the channels are full of WSPR/FT8 autorun
-    bool isPublic = admcfg_bool("kiwisdr_com_register", NULL, CFG_REQUIRED);
-    int wspr_autorun = cfg_int("WSPR.autorun", NULL, CFG_REQUIRED);
-    int ft8_autorun = cfg_int("ft8.autorun", NULL, CFG_REQUIRED);
+    bool post_update_cfg = false;
+    int wspr_autorun = cfg_default_int("WSPR.autorun", 0, &post_update_cfg);
+    int ft8_autorun = cfg_default_int("ft8.autorun", 0, &post_update_cfg);
+    if (post_update_cfg) {
+        cfg_save_json(cfg_cfg.json);
+    }
     if (isPublic && (wspr_autorun + ft8_autorun) >= rx_chans) {
         lprintf("REG: WSPR.autorun(%d) + ft8.autorun(%d) >= rx_chans(%d) -- DISABLING PUBLIC REGISTRATION\n", wspr_autorun, ft8_autorun, rx_chans);
         admcfg_set_bool("kiwisdr_com_register", false);
@@ -592,7 +590,7 @@ void update_vars_from_config(bool called_at_init) {
     // the password is blank/empty. So it is either set to the empty string or "(encrypted)".
     // This does not preclude the user from using the string "(encrypted)" as an actual password.
 
-    bool ok;
+    bool ok = true;
     const char* key;
     char* encrypted;
     static u4_t user_pwd_seq, admin_pwd_seq;
@@ -601,14 +599,14 @@ void update_vars_from_config(bool called_at_init) {
         user_pwd_seq = admcfg_default_int("user_pwd_seq", 0, &update_admcfg);
         admin_pwd_seq = admcfg_default_int("admin_pwd_seq", 0, &update_admcfg);
     }
-    u4_t updated_user_pwd_seq = admcfg_int("user_pwd_seq", NULL, CFG_REQUIRED);
-    u4_t updated_admin_pwd_seq = admcfg_int("admin_pwd_seq", NULL, CFG_REQUIRED);
+    u4_t updated_user_pwd_seq = admcfg_default_int("user_pwd_seq", user_pwd_seq, &update_admcfg);
+    u4_t updated_admin_pwd_seq = admcfg_default_int("admin_pwd_seq", admin_pwd_seq, &update_admcfg);
 
     bool eup_exists = kiwi_file_exists(DIR_CFG "/.eup");
     bool user_seq_diff = (user_pwd_seq != updated_user_pwd_seq);
     if (!eup_exists || user_seq_diff) {
         user_pwd_seq = updated_user_pwd_seq;
-        key = admcfg_string("user_password", NULL, CFG_REQUIRED);
+        key = admcfg_string("user_password", NULL, CFG_OPTIONAL);
 
         if (!eup_exists) {
             // if hash file is missing, but key indicates encryption previously used, make key empty
@@ -619,7 +617,7 @@ void update_vars_from_config(bool called_at_init) {
         }
 
         encrypted = kiwi_crypt_generate(key, user_pwd_seq);
-        printf("### user crypt ok=%d seq=%d key=<%s> => %s\n", ok, updated_user_pwd_seq, key, encrypted);
+        printf("### user crypt ok=%d seq=%d key=<%s> => %s\n", ok, updated_user_pwd_seq, key ? key : "", encrypted);
         n = kiwi_file_write("eup", DIR_CFG "/.eup", encrypted, strlen(encrypted), /* add_nl */ true);
         free(encrypted);
 
@@ -635,7 +633,7 @@ void update_vars_from_config(bool called_at_init) {
     bool admin_seq_diff = (admin_pwd_seq != updated_admin_pwd_seq);
     if (!eap_exists || admin_seq_diff) {
         admin_pwd_seq = updated_admin_pwd_seq;
-        key = admcfg_string("admin_password", NULL, CFG_REQUIRED);
+        key = admcfg_string("admin_password", NULL, CFG_OPTIONAL);
 
         if (!eap_exists) {
             // if hash file is missing, but key indicates encryption previously used, make key empty
@@ -646,7 +644,7 @@ void update_vars_from_config(bool called_at_init) {
         }
 
         encrypted = kiwi_crypt_generate(key, admin_pwd_seq);
-        printf("### admin crypt ok=%d seq=%d key=<%s> => %s\n", ok, updated_admin_pwd_seq, key, encrypted);
+        printf("### admin crypt ok=%d seq=%d key=<%s> => %s\n", ok, updated_admin_pwd_seq, key ? key : "", encrypted);
         n = kiwi_file_write("eap", DIR_CFG "/.eap", encrypted, strlen(encrypted), /* add_nl */ true);
         free(encrypted);
 

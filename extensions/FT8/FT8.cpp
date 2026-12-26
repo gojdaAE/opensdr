@@ -266,19 +266,19 @@ bool ft8_update_vars_from_config(bool called_at_init_or_restart)
     //
     // Also, first-time init of FT8 reporter call/grid from WSPR values
     
-    s = (char *) cfg_string("WSPR.callsign", NULL, CFG_REQUIRED);
-    cfg_default_string("ft8.callsign", s, &update_cfg);
+    s = (char *) cfg_string("WSPR.callsign", NULL, CFG_OPTIONAL);
+    cfg_default_string("ft8.callsign", s ? s : "", &update_cfg);
 	cfg_string_free(s);
-    s = (char *) cfg_string("ft8.callsign", NULL, CFG_REQUIRED);
+    s = (char *) cfg_string("ft8.callsign", NULL, CFG_OPTIONAL);
     kiwi_ifree(ft8_conf.rcall, "ft8 rcall");
-	ft8_conf.rcall = kiwi_str_encode(s);
+	ft8_conf.rcall = kiwi_str_encode(s ? s : (char *)"");
 	cfg_string_free(s);
 
-    s = (char *) cfg_string("WSPR.grid", NULL, CFG_REQUIRED);
-    cfg_default_string("ft8.grid", s, &update_cfg);
+    s = (char *) cfg_string("WSPR.grid", NULL, CFG_OPTIONAL);
+    cfg_default_string("ft8.grid", s ? s : "", &update_cfg);
 	cfg_string_free(s);
-    s = (char *) cfg_string("ft8.grid", NULL, CFG_REQUIRED);
-	kiwi_strncpy(ft8_conf.rgrid, s, LEN_GRID);
+    s = (char *) cfg_string("ft8.grid", NULL, CFG_OPTIONAL);
+	kiwi_strncpy(ft8_conf.rgrid, s ? s : "", LEN_GRID);
 	cfg_string_free(s);
     set_reporter_grid((char *) ft8_conf.rgrid);
 	grid_to_latLon(ft8_conf.rgrid, &ft8_conf.r_loc);
@@ -308,6 +308,8 @@ bool ft8_update_vars_from_config(bool called_at_init_or_restart)
         ft8_conf.num_autorun = num_autorun;
         cfg_update_int("ft8.autorun", num_non_preempt, &update_cfg);
         //printf("FT8 autorun: num_autorun=%d ft8.autorun=%d(non-preempt) rx_chans=%d\n", num_autorun, num_non_preempt, rx_chans);
+    } else {
+        cfg_default_int("ft8.autorun", 0, &update_cfg);
     }
 
     ft8_conf.SNR_adj = cfg_default_int("ft8.SNR_adj", -22, &update_cfg);

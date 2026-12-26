@@ -252,16 +252,16 @@ struct SoftFpga {
         rx_cv.notify_all();
         wf_pyr.wake_cv.notify_all();
         wf_pyr.ready_cv.notify_all();
-        sdrplay_bridge_stop();
-        rx888_bridge_stop();
-        rtlsdr_bridge_stop();
+        try { sdrplay_bridge_stop(); } catch (...) {}
+        try { rx888_bridge_stop(); } catch (...) {}
+        try { rtlsdr_bridge_stop(); } catch (...) {}
         soft_sock_t lfd = listen_fd.exchange(kInvalidSock);
         if (soft_sock_is_valid(lfd)) { shutdown(lfd, SHUT_RDWR); soft_close_sock(lfd); }
         soft_sock_t cfd = client_fd.exchange(kInvalidSock);
         if (soft_sock_is_valid(cfd)) { shutdown(cfd, SHUT_RDWR); soft_close_sock(cfd); }
-        if (tcp_thread.joinable()) tcp_thread.detach();
-        if (dsp_thread.joinable()) dsp_thread.detach();
-        if (wf_pyr_thread.joinable()) wf_pyr_thread.detach();
+        try { if (tcp_thread.joinable()) tcp_thread.detach(); } catch (...) {}
+        try { if (dsp_thread.joinable()) dsp_thread.detach(); } catch (...) {}
+        try { if (wf_pyr_thread.joinable()) wf_pyr_thread.detach(); } catch (...) {}
     }
 };
 

@@ -390,7 +390,7 @@ void rtlsdr_bridge_stop()
         g_rtl.api.cancel_async(g_rtl.dev);
     }
     if (g_rtl.reader_thread.joinable()) {
-        g_rtl.reader_thread.join();
+        try { g_rtl.reader_thread.join(); } catch (...) {}
     }
     if (g_rtl.dev && g_rtl.api.close) {
         g_rtl.api.close(g_rtl.dev);

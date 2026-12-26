@@ -452,6 +452,24 @@ void _cfg_free(cfg_t* cfg, const char* str) {
 // And only for primitive, named object elements.
 // This is not yet general purpose (i.e. as good as Javascript)
 
+static void _cfg_trim_trailing_ws(char* s) {
+    if (!s) return;
+    size_t len = strlen(s);
+    while (len > 0 && (s[len - 1] == '\n' || s[len - 1] == '\r' || s[len - 1] == ' ' || s[len - 1] == '\t')) {
+        s[--len] = '\0';
+    }
+}
+
+static int _cfg_close_brace_pos(cfg_t* cfg) {
+    int len = (int)strlen(cfg->json);
+    int i = len - 1;
+    while (i > 0 && (cfg->json[i] == '\n' || cfg->json[i] == '\r' || cfg->json[i] == ' ' || cfg->json[i] == '\t')) {
+        i--;
+    }
+    if (i >= 0 && cfg->json[i] == '}') return i;
+    return len > 0 ? len - 1 : 0;
+}
+
 static int _cfg_cut(cfg_t* cfg, jsmntok_t* jt, int skip) {
     char *s, *e;
     jsmntok_t* key_jt = jt - 1;
@@ -465,7 +483,7 @@ static int _cfg_cut(cfg_t* cfg, jsmntok_t* jt, int skip) {
     // L,ccc} => L}
     if (cfg->flags & CFG_DEBUG) real_printf("PRE-CUT <<%s>>\n", cfg->json);
     s = &cfg->json[key_jt->start - JSON_ID_FIRST_QUOTE - 1];
-    while (*s == ' ' || *s == '\t' || *s == '\n')
+    while (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r')
         s--;
     check(*s == '{' || *s == ',');
     s++;
@@ -475,7 +493,7 @@ static int _cfg_cut(cfg_t* cfg, jsmntok_t* jt, int skip) {
     // "id": "val",
     // s          e     at this point
 
-    while (*e == ',' || *e == ' ' || *e == '\n') e++;
+    while (*e == ',' || *e == ' ' || *e == '\t' || *e == '\n' || *e == '\r') e++;
 
     // e.g. xxx,ccc} -> xxx,} -> xxx}
     if (*(s - 1) == ',' && *e == '}')
@@ -506,10 +524,14 @@ static void _cfg_ins(cfg_t* cfg, int pos, char* val) {
     //  ^r
     if (cfg->flags & CFG_DEBUG) real_printf("PRE-INS <<%s>>\n", cfg->json);
 
-    if (*r == '}' && *(r - 1) == '{') {
+    char* prev_nonws = r - 1;
+    while (prev_nonws > cfg->json && (*prev_nonws == ' ' || *prev_nonws == '\t' || *prev_nonws == '\n' || *prev_nonws == '\r'))
+        prev_nonws--;
+
+    if (*r == '}' && prev_nonws >= cfg->json && *prev_nonws == '{') {
         ;
     }
-    else if (*r == '}' && *(r - 1) != '{') {
+    else if (*r == '}') {
         r++;
         d++;
         Lcomma = true;
@@ -623,7 +645,7 @@ int _cfg_set_int(cfg_t* cfg, const char* name, int val, u4_t flags, int pos) {
                     pos = jt->start + 1; // jt->start points to '{' of "id1":{...
                 }
                 else {
-                    pos = strlen(cfg->json) - SPACE_FOR_CLOSE_BRACE;
+                    pos = _cfg_close_brace_pos(cfg);
                 }
             }
             _cfg_ins(cfg, pos, int_sval);
@@ -759,7 +781,7 @@ int _cfg_set_float(cfg_t* cfg, const char* name, double val, u4_t flags, int pos
                     pos = jt->start + 1; // jt->start points to '{' of "id1":{...
                 }
                 else {
-                    pos = strlen(cfg->json) - SPACE_FOR_CLOSE_BRACE;
+                    pos = _cfg_close_brace_pos(cfg);
                 }
             }
             _cfg_ins(cfg, pos, float_sval);
@@ -888,7 +910,7 @@ int _cfg_set_bool(cfg_t* cfg, const char* name, u4_t val, u4_t flags, int pos) {
                     pos = jt->start + 1; // jt->start points to '{' of "id1":{...
                 }
                 else {
-                    pos = strlen(cfg->json) - SPACE_FOR_CLOSE_BRACE;
+                    pos = _cfg_close_brace_pos(cfg);
                 }
             }
             _cfg_ins(cfg, pos, bool_sval);
@@ -1007,7 +1029,7 @@ int _cfg_set_string(cfg_t* cfg, const char* name, const char* val, u4_t flags, i
                     pos = jt->start + 1; // jt->start points to '{' of "id1":{...
                 }
                 else {
-                    pos = strlen(cfg->json) - SPACE_FOR_CLOSE_BRACE;
+                    pos = _cfg_close_brace_pos(cfg);
                 }
             }
             _cfg_ins(cfg, pos, str_sval);
@@ -1168,7 +1190,7 @@ int _cfg_set_object(cfg_t* cfg, const char* name, const char* val, u4_t flags, i
                     pos = jt->start + 1; // jt->start points to '{' of "id1":{...
                 }
                 else {
-                    pos = strlen(cfg->json) - SPACE_FOR_CLOSE_BRACE;
+                    pos = _cfg_close_brace_pos(cfg);
                 }
             }
             _cfg_ins(cfg, pos, obj_sval);
@@ -1442,15 +1464,19 @@ static bool _cfg_load_json(cfg_t* cfg) {
     assert(n >= 0 && n < cfg->json_buf_size); // n == 0 if e.g. a curl -Output fails and file is zero length
     fclose(fp);
 
-    // turn into a string
+    // turn into a string, strip UTF-8 BOM and all trailing whitespace (handles Windows CRLF / extra blank lines)
     cfg->json[n] = '\0';
-    if (n > 0 && cfg->json[n - 1] == '\n')
-        cfg->json[n - 1] = '\0';
+    if (n >= 3 && (unsigned char)cfg->json[0] == 0xEF &&
+        (unsigned char)cfg->json[1] == 0xBB && (unsigned char)cfg->json[2] == 0xBF) {
+        kiwi_overlap_strcpy(cfg->json, cfg->json + 3);
+    }
+    _cfg_trim_trailing_ws(cfg->json);
 
     // hack to add passband configuration (too difficult to do with cfg.h interface)
     if (cfg == &cfg_cfg && strstr(cfg->json, "\"passbands\":") == NULL) {
-        _cfg_realloc_json(cfg, n + 1024, CFG_COPY);
-        strcpy(&(cfg->json[n - 2]),
+        int close_pos = _cfg_close_brace_pos(cfg);
+        _cfg_realloc_json(cfg, (int)strlen(cfg->json) + 1024, CFG_COPY);
+        strcpy(&(cfg->json[close_pos]),
                ",\"passbands\":{"
                "\"am\":  {\"lo\":-4900, \"hi\":4900},"
                "\"amn\": {\"lo\":-2500, \"hi\":2500},"
@@ -1498,7 +1524,7 @@ static void _cfg_write_file(void* param) {
     FILE* fp;
 
     // real_printf("_cfg_write_file %s %d|%d\n", cfg->filename, strlen(cfg->json_write), cfg->json_buf_size);
-    scallz("_cfg_write_file fopen", (fp = fopen(cfg->filename, "w")));
+    scallz("_cfg_write_file fopen", (fp = fopen(cfg->filename, "wb")));
     fprintf(fp, "%s\n", cfg->json_write);
     fclose(fp);
     // real_printf("_cfg_write_file DONE\n");
@@ -1516,15 +1542,8 @@ void _cfg_save_json(cfg_t* cfg, char* json) {
 
     TMEAS(u4_t start = timer_ms(); printf("cfg_save_json START %s json_len=%d\n", cfg->basename, strlen(cfg->json));)
 
-    // if new buffer is different update our copy
-    if (!cfg->json || (cfg->json && cfg->json != json)) {
-        // printf("_cfg_save_json CUR:json=%d CUR:json_buf_size=%d NEW:json=%d new_size=%d\n", strlen(cfg->json), cfg->json_buf_size, strlen(json), strlen(json) + SPACE_FOR_NULL);
-        _cfg_realloc_json(cfg, strlen(json) + SPACE_FOR_NULL, CFG_NONE);
-        // printf("_cfg_save_json NEW:json_buf_size=%d\n", cfg->json_buf_size);
-        strcpy(cfg->json, json);
-    }
-
-    cfg->json_write = strdup(cfg->json);
+    char* candidate = strdup(json);
+    _cfg_trim_trailing_ws(candidate);
 
 #define CHECK_JSON_INTEGRITY_BEFORE_SAVE
 #ifdef CHECK_JSON_INTEGRITY_BEFORE_SAVE
@@ -1533,36 +1552,25 @@ void _cfg_save_json(cfg_t* cfg, char* json) {
         memset(&tcfg, 0, sizeof(tcfg));
         tcfg.flags = CFG_NONE;
         asprintf((char**)&tcfg.filename, "tcfg:%s", cfg->basename);
-        tcfg.json = cfg->json_write;
-        tcfg.json_buf_size = cfg->json_buf_size;
-// printf("cfg_save_json START %s %d|%d\n", tcfg.basename, strlen(tcfg.json), tcfg.json_buf_size);
-
-//#define TEST_JSON_INTEGRITY_CHECK
-#ifdef TEST_JSON_INTEGRITY_CHECK
-        static int pass;
-        if ((pass % 5) == 4) {
-            tcfg.json[0] = '!'; // test that re-parse failure works
-        }
-        pass++;
-#endif
+        tcfg.json = candidate;
+        tcfg.json_buf_size = (int)strlen(candidate) + SPACE_FOR_NULL;
 
         bool parsed_ok = _cfg_parse_json(&tcfg);
-        // printf("cfg_save_json END\n");
         kiwi_free(tcfg.filename, tcfg.tokens);
         free((char*)tcfg.filename);
 
         if (!parsed_ok) {
             lprintf("cfg_save_json: %s JSON PARSE ERROR -- FILE SAVE ABORTED!\n", cfg->filename);
-#define PANIC_ON_INTEGRITY_FAIL
-#ifdef PANIC_ON_INTEGRITY_FAIL
-            panic("json integrity fail");
-#else
-            free(cfg->json_write);
+            free(candidate);
             return;
-#endif
         }
     }
 #endif
+
+    // update our copy only after validation passed
+    _cfg_realloc_json(cfg, (int)strlen(candidate) + SPACE_FOR_NULL, CFG_NONE);
+    strcpy(cfg->json, candidate);
+    cfg->json_write = candidate;
 
     // This takes forever for a large file.
     if ((cfg->flags & CFG_NO_UPDATE) == 0) {
