@@ -132,17 +132,24 @@ static void snd_service() {
         if (rx_osr == 1) {
             fpga_read_rx(snd_data, sizeof(s4_t) * 2 * rx_chans * nrx_samps);
 
+            int active_ch[MAX_RX_CHANS];
+            int n_active = 0;
+            for (int ch = 0; ch < rx_chans; ch++) {
+                if (rx_channels[ch].data_enabled) active_ch[n_active++] = ch;
+            }
+            const int stride = 2 * rx_chans;
             for (int n = 0; n < nrx_samps; n++) {
-                s4_t* data = &snd_data[n * 2 * rx_chans];
-                for (int ch = 0; ch < rx_chans; ch++) {
-                    s4_t iv = data[ch * 2];
-                    s4_t qv = data[ch * 2 + 1];
+                const s4_t* data = &snd_data[n * stride];
+                for (int a = 0; a < n_active; a++) {
+                    const int ch = active_ch[a];
+                    const s4_t iv = data[ch * 2];
+                    const s4_t qv = data[ch * 2 + 1];
                     i_samps[ch]->re = iv * rescale + DC_offset_I;
                     i_samps[ch]->im = qv * rescale + DC_offset_Q;
                     i_samps[ch]++;
                 }
-                NextTaskFast("RX Read");
             }
+            NextTaskFast("RX Read");
         } else {
             const int stride = 2 * rx_chans;
             for (int pass = 0; pass < rx_osr; pass++) {

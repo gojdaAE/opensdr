@@ -95,7 +95,7 @@ extern char** main_argv;
 
 extern u4_t ov_mask;
 extern float g_genfreq, g_genampl, g_mixfreq, max_thr;
-extern double ui_srate, ui_srate_kHz, freq_offset_kHz, freq_offmax_kHz;
+extern double ui_srate, ui_srate_kHz, ui_real_srate, ui_real_srate_kHz, freq_offset_kHz, freq_offmax_kHz;
 #define freq_offset freq_offset_kHz // ant switch ext compatibility
 extern TYPEREAL DC_offset_I, DC_offset_Q;
 extern kstr_t* cpu_stats_buf;

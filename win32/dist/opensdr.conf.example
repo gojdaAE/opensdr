@@ -64,7 +64,8 @@ RX888_SERIAL=              # серийник RX-888 MkII (пусто = перв
 RTLSDR_INDEX=0             # индекс USB-донгла (0 = первый)
 RTLSDR_GAIN=auto           # auto или ручное усиление в дБ (напр. 29.7, 36.4, 49.6)
 RTLSDR_AGC=0               # 0 = выкл (стабильная полка ВФ), 1 = цифровая АРУ RTL2832U
-RTLSDR_DIRECT=0            # 0 = квадратурный (Blog V4 / VHF), 1 = Direct I, 2 = Direct Q (HF на Blog V3)
+RTLSDR_DIRECT=0            # 0 = квадратурный (Blog V4 / Upconverter / VHF), 1 = Direct I, 2 = Direct Q (HF на Blog V3)
+RTLSDR_OFFSET=0            # сдвиг конвертера в Гц: -120000000 (SpyVerter), -125000000 (Ham It Up), +9750000000 (LNB)
 RTLSDR_PPM=0               # коррекция кварца в ppm
 RTLSDR_BIAST=0             # питание Bias-T 4.5V (0/1)
 RTLSDR_SERIAL=             # серийник RTL-SDR (пусто = выбор по индексу)

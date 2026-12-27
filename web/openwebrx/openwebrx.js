@@ -138,6 +138,8 @@ var owrx = {
 
 // constants, passed from server
 var bandwidth;
+var rx_bw_max = 0;
+function rx_bw_limit() { return (rx_bw_max > 0 && rx_bw_max < bandwidth)? rx_bw_max : bandwidth; }
 var center_freq;
 var wf_fft_size;
 
@@ -1411,7 +1413,7 @@ function demodulator_default_analog(offset_frequency, subtype, locut, hicut)
 		if (this.dragged_range == dr.anything_else || is_adj_BFO) {
 			//when any other part of the envelope is dragged, the offset frequency is changed (whole passband also moves with it)
 			new_value = this.drag_origin.offset_frequency + freq_change;
-			if (new_value > bandwidth/2 || new_value < -bandwidth/2) {
+			if (new_value > (rx_bw_limit() - center_freq) || new_value < -center_freq) {
 				//console.log('bfo range');
 				return true; //we don't allow tuning above Nyquist frequency :-)
 			}
@@ -1509,7 +1511,8 @@ function demodulator_analog_replace(subtype, freq)
 		demodulator_remove(0);
 	} else {
 		var i_freqHz = Math.round((init_frequency - kiwi.freq_offset_kHz) * 1000);
-      offset = (i_freqHz <= 0 || i_freqHz > bandwidth)? 0 : (i_freqHz - center_freq);
+		var bwl = rx_bw_limit();
+      offset = (i_freqHz <= 0 || i_freqHz > bwl)? (bwl/2 - center_freq) : (i_freqHz - center_freq);
 		//console.log('### init_freq='+ init_frequency +' freq_offset_kHz='+ kiwi.freq_offset_kHz +' i_freqHz='+ i_freqHz +' offset='+ offset +' init_mode='+ init_mode);
 		subtype = isArg(init_mode)? init_mode : 'am';
 	}
@@ -1563,7 +1566,7 @@ function demodulator_analog_replace(subtype, freq)
 
 function demodulator_set_offset_frequency(which, offset)
 {
-	if (offset > bandwidth/2 || offset < -bandwidth/2) return;
+	if (offset > (rx_bw_limit() - center_freq) || offset < -center_freq) return;
 	offset = Math.round(offset);
 	//console.log("demodulator_set_offset_frequency: offset="+(offset + center_freq));
 	
@@ -2084,7 +2087,7 @@ function mk_freq_scale()
 			//advanced text drawing begins
 			//console.log('text_to_draw='+ text_to_draw);
 			//console.log('adv draw: '+ (g_range.start_offset + spacing.smallbw * spacing.ratio) +' >? marker_hz='+ marker_hz);
-			if (zoom_level == 0 && g_range.start + spacing.smallbw * spacing.ratio > marker_hz) {
+			if (zoom_level == zoom_levels_min && g_range.start + spacing.smallbw * spacing.ratio > marker_hz) {
 
 				//if this is the first overall marker when zoomed all the way out
 				//console.log('case 1 x='+ x +' twh='+ text_measured.width/2);
@@ -2104,7 +2107,7 @@ function mk_freq_scale()
 				}
 			} else
 			
-			if (zoom_level == 0 && g_range.end - spacing.smallbw * spacing.ratio < marker_hz) {
+			if (zoom_level == zoom_levels_min && g_range.end - spacing.smallbw * spacing.ratio < marker_hz) {
 
 			   //if this is the last overall marker when zoomed all the way out
 				//console.log('case 2');
@@ -2289,8 +2292,8 @@ function freq_to_pixel(freq) {
 function clamp_xbin(xbin)
 {
 	if (xbin < 0) xbin = 0;
-	var max_bins = wf_fft_size << zoom_levels_max;
-	var max_xbin_at_cur_zoom = max_bins - bins_at_cur_zoom();		// because right edge would be > max_bins
+	var max_bins = freq_to_bin(rx_bw_limit());
+	var max_xbin_at_cur_zoom = Math.max(0, max_bins - bins_at_cur_zoom());		// because right edge would be > max_bins
 	if (xbin > max_xbin_at_cur_zoom) xbin = max_xbin_at_cur_zoom;
 	return xbin;
 }
@@ -3544,6 +3547,7 @@ function zoom_step(dir, arg2)
 					//console.log("ZTB-outside f="+f+" cf="+cf);
 				}
 			}
+			zoom_level = w3_clamp(zoom_level, zoom_levels_min, zoom_levels_max);
 			out = (zoom_level < ozoom);
 			x_bin = freq_to_bin(cf);		// center waterfall at middle of band
 			x_bin -= norm_to_bins(0.5);
@@ -3551,9 +3555,9 @@ function zoom_step(dir, arg2)
 		
 		if (dir == ext_zoom.ABS) {
 			if (arg2 == undefined) { zoom_finally(); return; }		// no abs zoom value specified
-			var znew = arg2;
+			var znew = w3_clamp(arg2, zoom_levels_min, zoom_levels_max);
 			//console.log('zoom_step ABS znew='+ znew +' zmax='+ zoom_levels_max +' zcur='+ zoom_level);
-			if (znew < zoom_levels_min || znew > zoom_levels_max || znew == zoom_level) { zoom_finally(); return; }
+			if (znew == zoom_level) { zoom_finally(); return; }
 			out = (znew < zoom_level);
 			zoom_level = znew;
 			// center waterfall at middle of passband
@@ -5736,8 +5740,9 @@ function freq_dsp_to_car(fdsp)
 	var offset = demod.low_cut + (demod.high_cut - demod.low_cut)/2;
 	fcar = demod.isCW? fdsp - offset : fdsp;
 	// fixme: not good enough to contain passband in rx bandwidth
+	var bwl = rx_bw_limit();
 	if (fcar < 0) fcar = 0;
-	if (fcar > bandwidth) fcar = bandwidth;
+	if (fcar > bwl) fcar = bwl;
 	//console.log("freq_dsp_to_car dsp="+fdsp+" car="+fcar+" isCW="+demod.isCW+" offset="+offset+" hcut="+demod.high_cut+" lcut="+demod.low_cut);
 	return fcar;
 }
@@ -12437,6 +12442,9 @@ function owrx_msg_cb(param, ws)     // #msg-proc
 		case "bandwidth":
 			bandwidth = parseInt(param[1]);
 			break;
+		case "rx_bw_max":
+			rx_bw_max = parseInt(param[1]);
+			break;
 		case "center_freq":
 			center_freq = parseInt(param[1]);
 			break;
@@ -12464,6 +12472,9 @@ function owrx_msg_cb(param, ws)     // #msg-proc
 			break;
 		case "zoom":
 			zoom_server = parseInt(param[1]);
+			break;
+		case "zoom_min":
+			zoom_levels_min = parseInt(param[1]);
 			break;
 		case "zoom_max":
 			zoom_levels_max = parseInt(param[1]);

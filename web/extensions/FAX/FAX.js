@@ -406,7 +406,7 @@ function fax_pre_select_cb(path, idx, first)
 	      console.log('fax_pre_select_cb opt.val='+ option.value +' opt.inner='+ inner);
 	      var lsb = inner.includes('lsb');
 	      var freq = parseFloat(inner);
-         ext_tune(freq + (lsb? 1.9 : -1.9), lsb? 'lsb':'usb', ext_zoom.ABS, 11);
+         ext_tune_rf(freq + (lsb? 1.9 : -1.9), lsb? 'lsb':'usb', ext_zoom.ABS, 11);
          var lo = lsb? -fax.pbH : fax.pbL;
          var hi = lsb? -fax.pbL : fax.pbH;
          ext_set_passband(lo, hi);

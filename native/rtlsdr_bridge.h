@@ -7,6 +7,7 @@
 struct RtlsdrConfig {
     double req_sr_hz = 2400000.0;   // Sample rate in Hz (225001 .. 3200000; 2048000 or 2400000 recommended)
     double cf_hz = 7100000.0;       // Center RF frequency in Hz
+    double freq_offset_hz = 0.0;    // Converter offset in Hz (tuner tunes to cf_hz - freq_offset_hz; e.g. -125000000 for +125M upconverter)
     int dev_index = 0;              // Device index (used when serial is empty)
     int ppm = 0;                    // Frequency correction in ppm
     bool auto_gain = true;          // true = hardware tuner auto gain, false = manual gain_db

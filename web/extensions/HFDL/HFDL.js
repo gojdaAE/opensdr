@@ -1007,7 +1007,7 @@ function hfdl_pre_select_cb(path, val, first)
             //console.log('$show band '+ o2 +' cf='+ cf +' z='+ znew);
             if (zoom_level == znew)
                zoom_step(ext_zoom.OUT);   // force ext_tune() to re-center waterfall on cf
-            ext_tune(cf, 'iq', ext_zoom.ABS, znew);
+            ext_tune_rf(cf, 'iq', ext_zoom.ABS, znew);
             
             // switch to EiBi database displaying only HFDL labels
             console.log('$hfdl_pre_select_cb db='+ dx.db +' single_type='+ !dx_is_single_type(dx.DX_HFDL));
@@ -1039,7 +1039,7 @@ function hfdl_tune(f_kHz)
 {
    if (dbgUs) console.log('hfdl_tune tx f='+ f_kHz.toFixed(2));
    hfdl.freq = f_kHz;
-   ext_tune(f_kHz, 'iq', ext_zoom.CUR);
+   ext_tune_rf(f_kHz, 'iq', ext_zoom.CUR);
    ext_set_passband(hfdl.pb.lo, hfdl.pb.hi);    // optimal passband for HFDL
    ext_send('SET display_freq='+ f_kHz.toFixed(2));
 }

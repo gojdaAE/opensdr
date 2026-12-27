@@ -123,6 +123,38 @@ static void nbuf_dumpq(ndesc_t* nd) {
     if (nd->dbug) printf("] ");
 }
 
+static nbuf_t* nbuf_acquire(ndesc_t* nd) {
+    nbuf_t* nb;
+    if (nd->free_list) {
+        nb = nd->free_list;
+        nd->free_list = nb->next;
+        nd->free_cnt--;
+    } else {
+        nb = nbuf_malloc();
+    }
+    nb->isFree = FALSE;
+    nb->is_inline = FALSE;
+    nb->buf = NULL;
+    nb->next = nb->prev = NULL;
+    return nb;
+}
+
+static void nbuf_recycle(ndesc_t* nd, nbuf_t* nb) {
+    if (nb->buf && !nb->is_inline) {
+        kiwi_ifree(nb->buf, "nbuf:buf");
+    }
+    nb->buf = NULL;
+    nb->is_inline = FALSE;
+    if (nd->free_cnt < NBUF_POOL_MAX) {
+        nb->next = nd->free_list;
+        nb->prev = NULL;
+        nd->free_list = nb;
+        nd->free_cnt++;
+    } else {
+        nbuf_free(nb);
+    }
+}
+
 static bool nbuf_enqueue(ndesc_t* nd, nbuf_t* nb) {
     check_ndesc(nd);
     nbuf_t **q = &nd->q, **q_head = &nd->q_head;
@@ -148,7 +180,6 @@ static bool nbuf_enqueue(ndesc_t* nd, nbuf_t* nb) {
         if (nd->dbug) printf("R%d ", dp->id);
         if (nd->dbug) nbuf_dumpq(nd);
         assert(dp->buf);
-        kiwi_ifree(dp->buf, "nbuf:buf");
         *q_head = dp->prev;
         if (*q == dp) {
             *q = NULL;
@@ -157,7 +188,7 @@ static bool nbuf_enqueue(ndesc_t* nd, nbuf_t* nb) {
         else {
             (*q_head)->next = NULL;
         }
-        nbuf_free(dp);
+        nbuf_recycle(nd, dp);
         if (nd->dbug) nbuf_dumpq(nd);
     }
 
@@ -173,6 +204,7 @@ static bool nbuf_enqueue(ndesc_t* nd, nbuf_t* nb) {
     }
     else {
         nd->cnt++;
+        __atomic_store_n(&nd->fast_cnt, (int)nd->cnt, __ATOMIC_RELEASE);
         check_nbuf(nb);
         if (*q) (*q)->prev = nb;
         nb->next = *q;
@@ -194,12 +226,18 @@ void nbuf_allocq(ndesc_t* nd, char* s, int sl) {
 
     assert(s != NULL);
     assert(sl > 0);
-    nb = nbuf_malloc();
+    nb = nbuf_acquire(nd);
     // assert(nd->mc);
     nb->mc = nd->mc;
     // +1 so buffers which are strings can be null terminated after the fact
     // but don't reflect this extra byte in the nb->len count
-    nb->buf = (char*)kiwi_imalloc("nbuf:buf", sl + 1);
+    if (sl + 1 <= NBUF_INLINE_CAP) {
+        nb->buf = nb->inline_buf;
+        nb->is_inline = TRUE;
+    } else {
+        nb->buf = (char*)kiwi_imalloc("nbuf:buf", sl + 1);
+        nb->is_inline = FALSE;
+    }
     memcpy(nb->buf, s, sl);
     nb->len = sl;
     nb->done = FALSE;
@@ -212,12 +250,14 @@ void nbuf_allocq(ndesc_t* nd, char* s, int sl) {
 
     check_nbuf(nb);
     if (ovfl) {
-        kiwi_ifree(nb->buf, "nbuf:buf");
-        nbuf_free(nb);
+        nbuf_recycle(nd, nb);
     }
 }
 
 nbuf_t* nbuf_dequeue(ndesc_t* nd) {
+    if (__atomic_load_n(&nd->fast_cnt, __ATOMIC_ACQUIRE) == 0)
+        return NULL;
+
     lock_holder holder(nd->lock);
 
     check_ndesc(nd);
@@ -234,6 +274,7 @@ nbuf_t* nbuf_dequeue(ndesc_t* nd) {
         if (nd->dbug) printf("D%d ", nb->id);
         nb->dequeued = TRUE;
         nd->cnt--;
+        __atomic_store_n(&nd->fast_cnt, (int)nd->cnt, __ATOMIC_RELEASE);
         if (nd->dbug) nbuf_dumpq(nd);
     }
 
@@ -275,7 +316,7 @@ void nbuf_cleanup(ndesc_t* nd) {
         // assert(dp->buf);
         if (dp->buf == 0)
             lprintf("WARNING: dp->buf == NULL\n");
-        else
+        else if (!dp->is_inline)
             kiwi_ifree(dp->buf, "nbuf:buf");
 
         *q_head = dp->prev;
@@ -285,7 +326,13 @@ void nbuf_cleanup(ndesc_t* nd) {
         i++;
     }
 
+    while ((dp = nd->free_list) != NULL) {
+        nd->free_list = dp->next;
+        nbuf_free(dp);
+    }
+    nd->free_cnt = 0;
     nd->cnt = 0;
+    __atomic_store_n(&nd->fast_cnt, 0, __ATOMIC_RELEASE);
     nd->ovfl = FALSE;
 
     // printf("nbuf_cleanup: removed %d, malloc %d\n", i, kiwi_malloc_stat());

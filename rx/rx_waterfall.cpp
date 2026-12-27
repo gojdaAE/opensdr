@@ -96,6 +96,16 @@ static wf_excl_t wf_excl[MAX_RX_CHANS];
 
 #define MAX_ZOOM (kiwi.wf_share ? 11 : 14)
 
+static int wf_min_zoom() {
+#ifdef NATIVE_HARNESS
+    if (ui_real_srate <= 0.0 || ui_real_srate >= ui_srate - 1.0) return WF_ZOOM_MIN;
+    int z = (int)ceil(log2(ui_srate / ui_real_srate) - 1e-6);
+    return CLAMP(z, WF_ZOOM_MIN, MAX_ZOOM);
+#else
+    return WF_ZOOM_MIN;
+#endif
+}
+
 static const char* interp_s[] = { "max", "min", "last", "drop", "cma" };
 
 static wf_shmem_t wf_shmem;
@@ -225,15 +235,16 @@ void c2s_waterfall_setup(void* param) {
 
 
     send_msg(conn, SM_WF_DEBUG, "MSG freq_offset=%.3f", freq_offset_kHz);
-    send_msg(conn, SM_WF_DEBUG, "MSG center_freq=%d bandwidth=%d adc_clk_nom=%.0f", (int)ui_srate / 2, (int)ui_srate, ADC_CLOCK_NOM);
+    send_msg(conn, SM_WF_DEBUG, "MSG center_freq=%d bandwidth=%d rx_bw_max=%d adc_clk_nom=%.0f",
+             (int)ui_srate / 2, (int)ui_srate, (int)round(ui_real_srate), ADC_CLOCK_NOM);
     send_msg(conn, SM_WF_DEBUG, "MSG kiwi_up=1 rx_chan=%d", rx_chan); // rx_chan needed by extint_send_extlist() on js side
     extint_send_extlist(conn);
 
     // If not wanting a wf (!conn->isWF_conn) send wf_chans=0 to force audio FFT to be used.
     // But need to send actual value via wf_chans_real for use elsewhere.
     int fmax = wf_effective_max_fps();
-    send_msg(conn, SM_WF_DEBUG, "MSG wf_fft_size=1024 wf_fps=%d wf_fps_max=%d zoom_max=%d rx_chans=%d wf_chans=%d wf_chans_real=%d wf_cal=%d wf_setup",
-             fmax, fmax, MAX_ZOOM, rx_chans, conn->isWF_conn ? wf_chans : 0, wf_chans, waterfall_cal);
+    send_msg(conn, SM_WF_DEBUG, "MSG wf_fft_size=1024 wf_fps=%d wf_fps_max=%d zoom_min=%d zoom_max=%d rx_chans=%d wf_chans=%d wf_chans_real=%d wf_cal=%d wf_setup",
+             fmax, fmax, wf_min_zoom(), MAX_ZOOM, rx_chans, conn->isWF_conn ? wf_chans : 0, wf_chans, waterfall_cal);
 
     dx_last_community_download();
 }
@@ -364,7 +375,7 @@ void c2s_waterfall(void* param) {
                     did_cmd = true;
                     if (sscanf(cmd, "SET zoom=%d start=%f", &_zoom, &_start) == 2) {
                         // cprintf(conn, "WF: zoom=%d/%d start=%.3f(%.1f)\n", _zoom, zoom, _start, _start * HZperStart / kHz);
-                        _zoom = CLAMP(_zoom, WF_ZOOM_MIN, MAX_ZOOM);
+                        _zoom = CLAMP(_zoom, wf_min_zoom(), MAX_ZOOM);
                         float halfSpan_Hz = (ui_srate / (1 << _zoom)) / 2;
                         cf = (_start * HZperStart) + halfSpan_Hz;
 #ifdef OPTION_HONEY_POT
@@ -373,7 +384,7 @@ void c2s_waterfall(void* param) {
                         zoom_start_chg = true;
                     }
                     else if (sscanf(cmd, "SET zoom=%d cf=%f", &_zoom, &cf) == 2) {
-                        _zoom = CLAMP(_zoom, WF_ZOOM_MIN, MAX_ZOOM);
+                        _zoom = CLAMP(_zoom, wf_min_zoom(), MAX_ZOOM);
                         float halfSpan_Hz = (ui_srate / (1 << _zoom)) / 2;
                         cf *= kHz;
                         _start = (cf - halfSpan_Hz) / HZperStart;
@@ -413,7 +424,18 @@ void c2s_waterfall(void* param) {
                         assert(r1 >= 0 && r1 <= 15);
                         decim = CIC1_DECIM << r1;
 
+#ifdef NATIVE_HARNESS
+                        {
+                            int fft_used_z = (WF_C_NFFT / WF_USING_HALF_FFT) / ((zoom != 0) ? WF_USING_HALF_CIC : 1);
+                            double disp_fs_z = ui_srate / (double)(1 << zoom);
+                            double fs_wf_z = disp_fs_z * ((double)WF_C_NFFT / (double)fft_used_z);
+                            samp_wait_us = (float)(WF_C_NSAMPS / MAX(fs_wf_z, 1000.0) * 1000000.0);
+                            if (wf->isWF && !kiwi.wf_share)
+                                fpga_wf_set_rate(rx_chan, fs_wf_z);
+                        }
+#else
                         samp_wait_us = WF_C_NSAMPS * (1 << zm1) / conn->adc_clock_corrected * 1000000.0;
+#endif
                         wf->samp_wait_us = (int)ceilf(samp_wait_us);
 #ifdef WF_INFO
                         if (!bg) cprintf(conn, "---- WF%d Z%d zm1 %d/%d R%04x samp_wait_us %.1f %d\n",
@@ -451,8 +473,15 @@ void c2s_waterfall(void* param) {
 
                     start = _start;
                     // cprintf(conn, "WF: START %.0f ", start);
-                    int maxstart = MAX_START(zoom);
-                    start = CLAMP(start, 0, maxstart);
+                    float maxstart = (float)MAX_START(zoom);
+#ifdef NATIVE_HARNESS
+                    if (ui_real_srate > 0.0 && ui_real_srate < ui_srate - 1.0) {
+                        float max_real = (float)((ui_real_srate - (ui_srate / (double)(1 << zoom))) / (double)HZperStart);
+                        if (max_real < 0.0f) max_real = 0.0f;
+                        if (max_real < maxstart) maxstart = max_real;
+                    }
+#endif
+                    start = CLAMP(start, 0.0f, maxstart);
 
                     // printf(" CLAMPED %.0f %.3f\n", start, start * HZperStart / kHz);
 
@@ -707,8 +736,12 @@ void c2s_waterfall(void* param) {
         // if any CIC is used (z != 0) only look at half of it to avoid the aliased images
         if (zoom != 0) wf->fft_used /= WF_USING_HALF_CIC;
 
-        float span = conn->adc_clock_corrected / 2 / (1 << zoom);
         float disp_fs = ui_srate / (1 << zoom);
+#ifdef NATIVE_HARNESS
+        float span = disp_fs;
+#else
+        float span = conn->adc_clock_corrected / 2 / (1 << zoom);
+#endif
 
         // NB: plot_width can be greater than WF_WIDTH because it relative to the ratio of the
         // (adc_clock_corrected/2) / ui_srate, which can be > 1 (hence plot_width_clamped).
@@ -920,7 +953,7 @@ static void sample_wf(int rx_chan) {
             float disp_fs = ui_srate / (1 << wf->zoom);
             float df_px = disp_fs / (float)WF_WIDTH;
             use_shared_pwr = fpga_read_wf_pwr(rx_chan, wf->zoom, wf->decim, wf->i_offset,
-                                              wf->conn->adc_clock_corrected, n_bins, df_px,
+                                              wf->conn->adc_clock_corrected, n_bins, disp_fs, df_px,
                                               (int)wf->interp, cur_fps, shared_pwr);
         }
     }
@@ -929,12 +962,19 @@ static void sample_wf(int rx_chan) {
     if (!use_shared_pwr) {
     {
         int wf_chan = -1;
+#ifdef NATIVE_HARNESS
+        double disp_fs_fb = ui_srate / (double)(1 << wf->zoom);
+        double fs_wf_fb = disp_fs_fb * ((double)WF_C_NFFT / (double)MAX(1, wf->fft_used));
+#endif
 
         if (kiwi.wf_share) {
             pthread_cleanup_push(cleanup_wf, &wf_chan);
             wf_chan = fpga_get_wf(rx_chan);
             pthread_cleanup_pop(0);
 
+#ifdef NATIVE_HARNESS
+            fpga_wf_set_rate(wf_chan, fs_wf_fb);
+#endif
             if (!wf->overlapped_sampling) {
                 fpga_wf_param(wf_chan, wf->decim, wf->i_offset);
                 fpga_reset_wf(wf_chan, false);
@@ -947,6 +987,9 @@ static void sample_wf(int rx_chan) {
         else {
             // Exclusive mode on Zynq FPGA: full 8192-sample phase-continuous overlap
             wf_chan = rx_chan;
+#ifdef NATIVE_HARNESS
+            fpga_wf_set_rate(wf_chan, fs_wf_fb);
+#endif
             wf_excl_t* ex = &wf_excl[rx_chan];
             float samp_wait_ms = wf->samp_wait_us / 1000.0f;
             bool want_overlap = (wf->zoom >= 9 && samp_wait_ms > (float)desired * 1.02f);
@@ -1227,6 +1270,18 @@ static void aperture_auto(wf_inst_t* wf, u1_t* bp) {
     wf->noise = min_dBm;
 }
 
+// Branchless IEEE-754 fast 10*log10f(x): max error 0.004 dB vs 1.0 dB waterfall quantization
+static inline float fast_10log10f(float x) {
+    union { float f; uint32_t u; } v;
+    v.f = x;
+    int exp2 = (int)((v.u >> 23) & 0xFFu) - 127;
+    v.u = (v.u & 0x007FFFFFu) | 0x3F800000u;
+    float m = v.f;
+    // Exact minimax cubic for log2(m) on [1, 2)
+    float l2 = (float)exp2 + (((0.15391477f * m - 1.02950006f) * m + 3.01074372f) * m - 2.13382433f);
+    return l2 * 3.0102999566f;
+}
+
 static void compute_frame(int rx_chan, const float* ext_pwr) {
     wf_inst_t* wf = &WF_SHMEM->wf_inst[rx_chan];
     int i;
@@ -1479,7 +1534,7 @@ static void compute_frame(int rx_chan, const float* ext_pwr) {
                 p = pwr_out[i];
             }
 
-            dB = 10.0 * log10f(p * scale + 1e-30F) + wf->fft_offset;
+            dB = fast_10log10f(p * scale + 1e-30F) + wf->fft_offset;
 
 #if LTRIG
             if (dbg_bin == LTRIG)
@@ -1560,7 +1615,7 @@ static void compute_frame(int rx_chan, const float* ext_pwr) {
         for (i = 0; i < wf->plot_width_clamped; i++) {
             p = wf->wf2fft_map[i];
 
-            dB = 10.0 * log10f(p * wf->fft_scale[i] + 1e-30F) + wf->fft_offset;
+            dB = fast_10log10f(p * wf->fft_scale[i] + 1e-30F) + wf->fft_offset;
             if (dB > 0) dB = 0;
             if (dB < -200.0) dB = -200.0;
             dB--;

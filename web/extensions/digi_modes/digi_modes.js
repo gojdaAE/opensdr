@@ -13,8 +13,9 @@ var digi = {
    mode_s: ['MFSK32', 'MFSK64'],
 
    freq_s: {
-      'FT8': [ '1840', '3573', '5357', '7074', '10136', '14074', '18100', '21074', '24915', '28074' ],
-      'FT4': [ '3575.5', '7047.5', '10140', '14080', '18104', '21140', '24919', '28180' ]
+      'FT8': [ '1840', '3573', '5357', '7074', '10136', '14074', '18100', '21074', '24915', '28074', '50313', '70154', '144174', '222174', '432174', '1296174' ],
+      'FT4': [ '3575.5', '7047.5', '10140', '14080', '18104', '21140', '24919', '28180', '50318', '70150', '144170', '432170' ],
+      'VHF/UHF': [ '144144', '144800', '145825', '432200', '433920' ]
    },
    PASSBAND_LO: 100,
    PASSBAND_HI: 3100,
@@ -191,7 +192,8 @@ function digi_freq_cb(path, idx, first)
    idx = +idx;
 	var menu_item = w3_select_get_value('id-digi-freq', idx);
 	var freq = +(menu_item.option);
-   ext_tune(freq, 'usb', ext_zoom.ABS, 11);
+   var tune_f = (kiwi.freq_offset_kHz > 0 && freq >= kiwi.freq_offset_kHz)? (freq - kiwi.freq_offset_kHz) : freq;
+   ext_tune(tune_f, 'usb', ext_zoom.ABS, 11);
    var mode = menu_item.last_disabled;
    w3_select_value(path, idx);   // for benefit of direct callers
 	console.log('digi_freq_cb: path='+ path +' idx='+ idx +' freq='+ freq +' mode='+ mode);

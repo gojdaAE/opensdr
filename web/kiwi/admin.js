@@ -3781,7 +3781,16 @@ function soft_sdr_html()
                ['0', '0 — Quadrature (V4 / Upconverter / VHF)'],
                ['1', '1 — Direct I-branch'],
                ['2', '2 — Direct Q-branch (HF on Blog V3)']
-            ]), 'Для КВ на RTL-SDR Blog V3 выбери Q-branch; для V4 оставь 0') +
+            ]), 'Для КВ на RTL-SDR Blog V3 выбери Q-branch; для V4 или апконвертера оставь 0') +
+         soft_sdr_field('id-soft-sdr-RTLSDR_OFFSET', 'Converter Offset / Shift (Hz)',
+            soft_sdr_input('RTLSDR_OFFSET', '0', 'number') +
+            '<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">' +
+               '<button type="button" class="w3-btn ui-button" style="padding:2px 6px;font-size:11px" onclick="soft_sdr_rtl_offset(0)">Off (0)</button>' +
+               '<button type="button" class="w3-btn ui-button" style="padding:2px 6px;font-size:11px" onclick="soft_sdr_rtl_offset(-120000000)">SpyVerter (-120M)</button>' +
+               '<button type="button" class="w3-btn ui-button" style="padding:2px 6px;font-size:11px" onclick="soft_sdr_rtl_offset(-125000000)">Ham It Up (-125M)</button>' +
+               '<button type="button" class="w3-btn ui-button" style="padding:2px 6px;font-size:11px" onclick="soft_sdr_rtl_offset(-100000000)">Upconv (-100M)</button>' +
+            '</div>',
+            'Отрицательный для апконвертера (тюнер = CF − Offset, напр. 7.1 − (−125) = 132.1 МГц), положительный для LNB/даунконвертера') +
          soft_sdr_field('id-soft-sdr-RTLSDR_AGC', 'RTL2832U Digital AGC',
             soft_sdr_select('RTLSDR_AGC', [['0', 'Off (stable waterfall)'], ['1', 'On']]), 'Цифровая АРУ чипа RTL2832U') +
          soft_sdr_field('id-soft-sdr-RTLSDR_PPM', 'Frequency Correction (ppm)',
@@ -3884,6 +3893,22 @@ function soft_sdr_band_change()
    if (st) st.innerHTML = 'Режим диапазона: <b>' + b.toUpperCase() + '</b> (CF=' + ((parseFloat(el_cf.value) || 0) / 1e6).toFixed(3) + ' MHz). Нажми <b>Save &amp; Restart</b>.';
 }
 
+function soft_sdr_rtl_offset(off_hz)
+{
+   var el = w3_el('id-soft-sdr-RTLSDR_OFFSET');
+   if (el) el.value = String(off_hz);
+   var el_dir = w3_el('id-soft-sdr-RTLSDR_DIRECT');
+   if (el_dir && off_hz !== 0) el_dir.value = '0';
+   var el_cf = w3_el('id-soft-sdr-SOFT_IQ_CF');
+   var cf_hz = el_cf ? (parseFloat(el_cf.value) || 0) : 0;
+   var tuner_mhz = (cf_hz - off_hz) / 1e6;
+   var st = w3_el('id-soft-sdr-status');
+   if (st) {
+      if (off_hz === 0) st.innerHTML = 'Конвертер выключен (Offset = 0 Hz). Нажми <b>Save &amp; Restart</b>.';
+      else st.innerHTML = 'Offset = <b>' + (off_hz / 1e6).toFixed(3) + ' MHz</b> → Тюнер RTL-SDR: <b>' + tuner_mhz.toFixed(3) + ' MHz</b> (RF ' + (cf_hz / 1e6).toFixed(3) + ' MHz). Нажми <b>Save &amp; Restart</b>.';
+   }
+}
+
 function soft_sdr_preset(cf, sr, band, rtl_direct)
 {
    var el_cf = w3_el('id-soft-sdr-SOFT_IQ_CF');
@@ -3972,11 +3997,12 @@ function soft_sdr_cfg_cb(data)
       var sr_str = rt.sr ? ((rt.sr >= 1000000) ? (rt.sr / 1e6).toFixed(2) + ' MSPS' : (rt.sr / 1e3).toFixed(0) + ' kSPS') : '?';
       var cf_str = rt.cf ? (rt.cf / 1e6).toFixed(3) + ' MHz' : '0–30.72 MHz';
       var sc_lo = (rt.scale_off_khz || 0) / 1000.0;
-      var sc_hi = sc_lo + 30.72;
+      var sc_span = (rt.span_khz || 30720) / 1000.0;
+      var sc_hi = sc_lo + sc_span;
       var band_lbl = (sc_lo >= 300) ? 'UHF' : ((sc_lo >= 30) ? 'VHF' : 'HF');
       rt_el.innerHTML =
          'Active: <b>' + kiwi_clean_html(String(rt.mode || 'Unknown')) + '</b> · ' +
-         'Band <b>' + band_lbl + ' (' + sc_lo.toFixed(1) + '–' + sc_hi.toFixed(1) + ' MHz)</b> · ' +
+         'Band <b>' + band_lbl + ' (' + sc_lo.toFixed(2) + '–' + sc_hi.toFixed(2) + ' MHz)</b> · ' +
          'CF <b>' + cf_str + '</b> · SR <b>' + sr_str + '</b> · ' +
          'Slots <b>' + (rt.rx_chans || 0) + ' RX / ' + (rt.wf_chans || 0) + ' WF</b> · ' +
          'Shared FFT: <b>' + (rt.pyr ? 'ON' : 'OFF') + '</b>';

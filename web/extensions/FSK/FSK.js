@@ -772,14 +772,14 @@ function fsk_setup()
    fsk.is_7_3 = (fsk.framing == '7/3');
    fsk.encoder = fsk.jnx.get_encoding_obj();
 
-   ext_tune(fsk.freq, 'cw', fsk.auto_zoom? ext_zoom.ABS : ext_zoom.CUR, fsk_auto_zoom(fsk.shift));
+   ext_tune_rf(fsk.freq, 'cw', fsk.auto_zoom? ext_zoom.ABS : ext_zoom.CUR, fsk_auto_zoom(fsk.shift));
    var pb_half = Math.max(fsk.shift, fsk.baud) /2;
    var pb_edge = Math.round(((pb_half * 0.2) + 10) / 10) * 10;
    pb_half += pb_edge;
    ext_set_passband(fsk.cf - pb_half, fsk.cf + pb_half);
    
    // set again to get correct freq given new passband
-   ext_tune(fsk.freq, 'cw', fsk.auto_zoom? ext_zoom.ABS : ext_zoom.CUR, fsk_auto_zoom(fsk.shift));
+   ext_tune_rf(fsk.freq, 'cw', fsk.auto_zoom? ext_zoom.ABS : ext_zoom.CUR, fsk_auto_zoom(fsk.shift));
    
    // set matching entries in menus
    var shift = fsk.shift_custom? 'custom' : fsk.shift;

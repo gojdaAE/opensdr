@@ -332,30 +332,34 @@ function wspr_controls_setup()
       wspr.grid = grid;
    }
    
-   // re-define band menu if down-converter in use
+   // re-define band menu if VHF/UHF or down-converter in use
    var r = ext_get_freq_range();
    if (r.lo_kHz > 32000 && r.hi_kHz > 32000) {
-      var found = false;
-      var f_kHz;
-      for (i = 0; i < wspr_xvtr_center_freqs.length; i++) {
-         f_kHz = wspr_xvtr_center_freqs[i];
-         if (f_kHz >= r.lo_kHz && f_kHz <= r.hi_kHz) {
-            found = true;
-            break;
-         }
-      }
-
-      console.log('found='+ found +' i='+ i);
       wspr_center_freqs = [];
       wspr_freqs_s = {};
       wspr_freqs_m = [];
 
-      if (found) {
-         wspr_center_freqs[0] = f_kHz;
-         var s = wspr_xvtr_freqs_s[i];
-         wspr_freqs_m = [ s ];
-         wspr_freqs_s[s] = 0;
-         if (wspr_init_band > 0) wspr_init_band = 0;
+      for (i = 0; i < wspr_xvtr_center_freqs.length; i++) {
+         var f_kHz = wspr_xvtr_center_freqs[i];
+         if (f_kHz >= r.lo_kHz && f_kHz <= r.hi_kHz) {
+            var idx = wspr_center_freqs.length;
+            wspr_center_freqs.push(f_kHz);
+            var s = wspr_xvtr_freqs_s[i];
+            wspr_freqs_m.push(s);
+            wspr_freqs_s[s] = idx;
+         }
+      }
+      if (wspr_center_freqs.length === 0) {
+         for (i = 0; i < wspr_xvtr_center_freqs.length; i++) {
+            var idx = wspr_center_freqs.length;
+            wspr_center_freqs.push(wspr_xvtr_center_freqs[i]);
+            var s = wspr_xvtr_freqs_s[i];
+            wspr_freqs_m.push(s);
+            wspr_freqs_s[s] = idx;
+         }
+      }
+      if (wspr_center_freqs.length > 0 && wspr_init_band >= wspr_center_freqs.length) {
+         wspr_init_band = 0;
       }
    }
 
@@ -978,9 +982,9 @@ var wspr_cf_IWBP = [ 1838.1, 3570.1, 5288.7, 7040.1, 10140.2, 14097.1, 18106.1, 
 //var wspr_cf_IWBP = [ 1838.1, 3570.1, 7040.1 ];
 //var wspr_cf_IWBP = [ 7040.1, 10140.2, 14097.1 ];
 
-// only one of these is chosen given our 30/32 MHz span
-var wspr_xvtr_center_freqs = [ 50294.5, 70092.5, 144490.5, 432301.5, 1296501.5 ];
-var wspr_xvtr_freqs_s = [ '6m', '4m', '2m', '440', '1296' ];
+// VHF / UHF WSPR bands (filtered to active receiver range)
+var wspr_xvtr_center_freqs = [ 40680, 50294.5, 70092.5, 144490.5, 222294.5, 432301.5, 1296501.5 ];
+var wspr_xvtr_freqs_s = [ '8m', '6m', '4m', '2m', '1.25m', '440', '1296' ];
 
 var wspr_rfreq=0, wspr_tfreq=0;
 var wspr_bfo = 750;

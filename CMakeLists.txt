@@ -29,13 +29,20 @@ else()
     add_compile_definitions(_GNU_SOURCE)
 endif()
 
+option(OPENSDR_AVX2 "Enable AVX2/FMA SIMD on x86_64 builds" ON)
+set(OPENSDR_SIMD_FLAGS "")
+if(OPENSDR_AVX2 AND (CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64|x86-64"))
+    set(OPENSDR_SIMD_FLAGS " -mavx2 -mfma")
+    message(STATUS "OpenSDR SIMD enabled:${OPENSDR_SIMD_FLAGS}")
+endif()
+
 set(CMAKE_CXX_FLAGS "-Wall -fsingle-precision-constant -ffast-math -pthread")
 set(CMAKE_CXX_FLAGS_DEBUG "-g -O0")
-set(CMAKE_CXX_FLAGS_RELEASE "-g -O3")
+set(CMAKE_CXX_FLAGS_RELEASE "-g -O3${OPENSDR_SIMD_FLAGS}")
 
 set(CMAKE_C_FLAGS "-Wall -fsingle-precision-constant -ffast-math")
 set(CMAKE_C_FLAGS_DEBUG "-g -O0")
-set(CMAKE_C_FLAGS_RELEASE "-g -O3")
+set(CMAKE_C_FLAGS_RELEASE "-g -O3${OPENSDR_SIMD_FLAGS}")
 
 if(WIN32)
     set(PLATFORM_INC "${UPSTREAM_DIR}/win32/include" "${UPSTREAM_DIR}/win32" "${UPSTREAM_DIR}/native" zynq)
@@ -482,8 +489,8 @@ endif()
 
 # OpenSDR semantic version (encoded monotonically as maj, min*100+patch for update comparison)
 set(OPENSDR_VERSION_MAJ 1)
-set(OPENSDR_VERSION_MIN 0)
-set(OPENSDR_VERSION_PATCH 7)
+set(OPENSDR_VERSION_MIN 1)
+set(OPENSDR_VERSION_PATCH 0)
 math(EXPR OPENSDR_VERSION_ENCODED_MIN "${OPENSDR_VERSION_MIN} * 100 + ${OPENSDR_VERSION_PATCH}")
 
 if(NATIVE_HARNESS)

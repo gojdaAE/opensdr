@@ -33,7 +33,7 @@ var sstv = {
    CMD_REDRAW: 1,
    
    //en.wikipedia.org/wiki/Slow-scan_television#Frequencies
-   freqs_s: [ '3630_ANZ', '3730_EU', '3845_NA', 7171, 7180, 14230, 14233, 21340, 28680 ]
+   freqs_s: [ '3630_ANZ', '3730_EU', '3845_NA', 7171, 7180, 14230, 14233, 21340, 28680, '50680_6m', '144500_2m', '145500_2m_FM', '145800_ISS_FM', '433400_70cm_FM' ]
 };
 
 function SSTV_main()
@@ -355,11 +355,17 @@ function sstv_freq_cb(path, idx, first)
 {
    if (first) return;
    idx = +idx;
-   var f = parseInt(sstv.freqs_s[idx]);
+   var entry = String(sstv.freqs_s[idx]);
+   var f = parseInt(entry);
    //console.log('SSTV f='+ f);
    if (isNaN(f)) return;
+   var tune_f = (kiwi.freq_offset_kHz > 0 && f >= kiwi.freq_offset_kHz)? (f - kiwi.freq_offset_kHz) : f;
+   if (entry.indexOf('_FM') != -1) {
+      ext_tune(tune_f, 'nbfm', ext_zoom.ABS, 9, -6000, 6000);
+      return;
+   }
    var lsb = (f < 10000);
-   ext_tune(f, lsb? 'lsb':'usb', ext_zoom.ABS, 9);
+   ext_tune(tune_f, lsb? 'lsb':'usb', ext_zoom.ABS, 9);
    var margin = 200;
    var lo = lsb? -2300 : 1200;
    var hi = lsb? -1200 : 2300;

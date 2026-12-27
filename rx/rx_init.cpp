@@ -124,7 +124,7 @@ void cfg_adm_transition() {
 
 int inactivity_timeout_mins, ip_limit_mins;
 int S_meter_cal, waterfall_cal, wf_speed_max;
-double ui_srate, ui_srate_kHz, freq_offset_kHz, freq_offmax_kHz;
+double ui_srate, ui_srate_kHz, ui_real_srate, ui_real_srate_kHz, freq_offset_kHz, freq_offmax_kHz;
 int kiwi_reg_lo_kHz, kiwi_reg_hi_kHz;
 float max_thr;
 int n_camp;
@@ -141,42 +141,44 @@ TYPEREAL DC_offset_I, DC_offset_Q;
 static int snr_interval[] = { 0, 1, 4, 6, 24 };
 
 void update_freqs(bool* update_cfg) {
+    // Keep reference 30.72 MHz zoom ladder (z0..z14) identical to KiwiSDR so every zoom level
+    // has exact reference span & FFT resolution; clamp accessible range to real input bandwidth.
     ui_srate = ADC_CLOCK_TYP / 2.0;
     ui_srate_kHz = round(ui_srate / kHz);
+#ifdef NATIVE_HARNESS
+    extern double fpga_soft_sdr_span_hz();
+    extern double fpga_soft_sdr_scale_offset_khz();
+    extern double fpga_soft_sdr_active_cf_hz();
+    double soft_span = fpga_soft_sdr_span_hz();
+    ui_real_srate = (soft_span >= 12000.0) ? MIN(soft_span, ui_srate) : ui_srate;
+    ui_real_srate_kHz = ui_real_srate / kHz;
+#else
+    ui_real_srate = ui_srate;
+    ui_real_srate_kHz = ui_srate_kHz;
+#endif
     freq_offset_kHz = cfg_default_float("freq_offset", 0, update_cfg);
 #ifdef NATIVE_HARNESS
-    if (ui_srate_kHz > 0.0) {
-        extern double fpga_soft_sdr_scale_offset_khz();
-        extern double fpga_soft_sdr_active_cf_hz();
+    if (ui_real_srate_kHz > 0.0) {
         double auto_off_kHz = fpga_soft_sdr_scale_offset_khz();
         double cf_kHz = fpga_soft_sdr_active_cf_hz() / 1000.0;
-        bool need_shift = false;
-        if (auto_off_kHz > 0.0) {
-            if (cf_kHz > 0.0 && (cf_kHz < freq_offset_kHz + 100.0 || cf_kHz > freq_offset_kHz + ui_srate_kHz - 100.0)) {
-                need_shift = true;
-            }
-        } else {
-            if (freq_offset_kHz != 0.0 && cf_kHz <= ui_srate_kHz) {
-                need_shift = true;
-            }
-        }
-        if (need_shift && freq_offset_kHz != auto_off_kHz) {
+        bool need_shift = (fabs(freq_offset_kHz - auto_off_kHz) > 0.001);
+        if (need_shift) {
             double prev = freq_offset_kHz;
             freq_offset_kHz = auto_off_kHz;
             cfg_set_float("freq_offset", freq_offset_kHz);
             if (update_cfg) *update_cfg = true;
-            lprintf("opensdr: auto band scale offset %.3f => %.3f kHz (scale %.3f..%.3f MHz, CF=%.3f MHz)\n",
+            lprintf("opensdr: input band scale %.3f => %.3f kHz (visible %.3f..%.3f MHz, span %.3f MHz, CF=%.3f MHz)\n",
                     prev, freq_offset_kHz, freq_offset_kHz / 1000.0,
-                    (freq_offset_kHz + ui_srate_kHz) / 1000.0, cf_kHz / 1000.0);
+                    (freq_offset_kHz + ui_real_srate_kHz) / 1000.0, ui_real_srate_kHz / 1000.0, cf_kHz / 1000.0);
         }
         if (update_cfg != NULL) {
             bool ierr = false;
             double init_f = cfg_float("init.freq", &ierr, CFG_OPTIONAL);
-            if (ierr || init_f < freq_offset_kHz || init_f > freq_offset_kHz + ui_srate_kHz) {
-                double target_f = (cf_kHz >= freq_offset_kHz && cf_kHz <= freq_offset_kHz + ui_srate_kHz)
+            if (ierr || init_f < freq_offset_kHz || init_f > freq_offset_kHz + ui_real_srate_kHz) {
+                double target_f = (cf_kHz >= freq_offset_kHz && cf_kHz <= freq_offset_kHz + ui_real_srate_kHz)
                                 ? cf_kHz
-                                : (freq_offset_kHz + ui_srate_kHz * 0.5);
-                if (target_f < 100.0) target_f = 7100.0;
+                                : (freq_offset_kHz + ui_real_srate_kHz * 0.5);
+                if (target_f < 10.0) target_f = freq_offset_kHz + ui_real_srate_kHz * 0.5;
                 cfg_set_float("init.freq", target_f);
                 *update_cfg = true;
                 if (freq_offset_kHz >= 30000.0) {
@@ -190,9 +192,11 @@ void update_freqs(bool* update_cfg) {
                 }
                 lprintf("opensdr: adjusted init.freq => %.3f kHz for active scale\n", target_f);
             }
-            if (need_shift) {
-                cfg_set_int("sdr_hu_lo_kHz", (int)freq_offset_kHz);
-                cfg_set_int("sdr_hu_hi_kHz", (int)(freq_offset_kHz + ui_srate_kHz));
+            int want_hi = (int)round(ui_real_srate_kHz);
+            if (need_shift || cfg_int("sdr_hu_lo_kHz", NULL, CFG_OPTIONAL) != 0 ||
+                cfg_int("sdr_hu_hi_kHz", NULL, CFG_OPTIONAL) != want_hi) {
+                cfg_set_int("sdr_hu_lo_kHz", 0);
+                cfg_set_int("sdr_hu_hi_kHz", want_hi);
                 *update_cfg = true;
             }
         }
@@ -212,7 +216,7 @@ void update_freqs(bool* update_cfg) {
             }
         }
     }
-    freq_offmax_kHz = freq_offset_kHz + ui_srate_kHz;
+    freq_offmax_kHz = freq_offset_kHz + ui_real_srate_kHz;
     // printf("ui_srate=%.3f ui_srate_kHz=%.3f freq_offset_kHz=%.3f freq_offmax_kHz=%.3f\n",
     //     ui_srate, ui_srate_kHz, freq_offset_kHz, freq_offmax_kHz);
 }

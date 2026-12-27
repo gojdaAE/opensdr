@@ -333,12 +333,16 @@ static double ft8_cfs[] = {     // usb carrier/dial freq
     /* FT8 */ 1840, 3573, 5357, 7074,   10136, 14074, 18100, 21074, 24915, 28074, 50313, 40680, 60074,
     /* FT4 */       3575.5,     7047.5, 10140, 14080, 18104, 21140, 24919, 28180, 50318,
     /* FST4W */ 137.5, 475.7, 137.5, 475.7, 137.5, 475.7, 137.5, 475.7, 137.5, 475.7, 137.5, 475.7, 137.5, 475.7,
+    /* VHF/UHF FT8 */ 70154, 144174, 222174, 432174, 1296174,
+    /* VHF/UHF FT4 */ 70150, 144170, 432170, 1296170,
 };
 
 static const char* ft8_name[] = {
     "160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m", "8m*", "5m*",
             "80m",        "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m",
-    "LF", "MF", "LF", "MF", "LF", "MF", "LF", "MF", "LF", "MF", "LF", "MF", "LF", "MF"
+    "LF", "MF", "LF", "MF", "LF", "MF", "LF", "MF", "LF", "MF", "LF", "MF", "LF", "MF",
+    "4m", "2m", "1.25m", "70cm", "23cm",
+    "4m", "2m", "70cm", "23cm"
 };
 
 static ft8_protocol_e ft8_arun_proto[] = {
@@ -353,7 +357,9 @@ static ft8_protocol_e ft8_arun_proto[] = {
     FT8_PROTOCOL_FST4W_120, FT8_PROTOCOL_FST4W_120,
     FT8_PROTOCOL_FST4W_300, FT8_PROTOCOL_FST4W_300,
     FT8_PROTOCOL_FST4W_900, FT8_PROTOCOL_FST4W_900,
-    FT8_PROTOCOL_FST4W_1800, FT8_PROTOCOL_FST4W_1800
+    FT8_PROTOCOL_FST4W_1800, FT8_PROTOCOL_FST4W_1800,
+    FT8_PROTOCOL_FT8, FT8_PROTOCOL_FT8, FT8_PROTOCOL_FT8, FT8_PROTOCOL_FT8, FT8_PROTOCOL_FT8,
+    FT8_PROTOCOL_FT4, FT8_PROTOCOL_FT4, FT8_PROTOCOL_FT4, FT8_PROTOCOL_FT4
 };
 
 void ft8_update_spot_count(int rx_chan, u4_t spot_count)
@@ -376,6 +382,13 @@ static void ft8_autorun(int instance, bool initial)
     double tune_freq_kHz = dial_freq_kHz;
     if (fst4w)
         tune_freq_kHz -= FST4W_BFO_HZ / 1e3;
+    double max_freq = freq_offset_kHz + ui_srate / 1e3;
+    if (dial_freq_kHz < freq_offset_kHz || dial_freq_kHz > max_freq) {
+        lprintf("FT8 autorun: ERROR band=%d dial_freq_kHz %.2f is outside rx range %.2f - %.2f\n",
+            band, dial_freq_kHz, freq_offset_kHz, max_freq);
+        return;
+    }
+    double if_freq_kHz = tune_freq_kHz - freq_offset_kHz;
     char *ident_user;
     if (fst4w) {
         asprintf(&ident_user, "FST4W-%d-%s", kFST4_TR_periods[proto - FT8_PROTOCOL_FST4W_15], ft8_name[band]);
@@ -388,7 +401,7 @@ static void ft8_autorun(int instance, bool initial)
 	bool ok = internal_conn_setup(ICONN_WS_SND | ICONN_WS_EXT, &iconn[instance], instance, PORT_BASE_INTERNAL_FT8,
 	    WS_FL_IS_AUTORUN | (initial? WS_FL_INITIAL : 0),
         "usb", fst4w? FST4W_PASSBAND_LO : FT8_PASSBAND_LO, fst4w? FST4W_PASSBAND_HI : FT8_PASSBAND_HI,
-        tune_freq_kHz, ident_user, geoloc, "FT8");
+        if_freq_kHz, ident_user, geoloc, "FT8");
 	if (!ok) {
 	    free(ident_user); free(geoloc);
         //printf("FT8 autorun: internal_conn_setup() FAILED instance=%d band=%d %s %.2f\n",

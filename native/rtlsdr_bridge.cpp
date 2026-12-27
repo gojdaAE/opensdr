@@ -282,10 +282,19 @@ bool rtlsdr_bridge_start(const RtlsdrConfig& cfg, double* out_actual_sr_hz)
         req_sr = 1024000.0;
     }
 
+    double tuner_cf_hz = cfg.cf_hz - cfg.freq_offset_hz;
+    if (tuner_cf_hz < 100000.0 || tuner_cf_hz > 2200000000.0) {
+        printf("rtlsdr: ERROR invalid tuner freq %.3f MHz (RF CF=%.3f MHz, offset=%.3f MHz) — use negative offset for upconverter (e.g. -125000000)\n",
+               tuner_cf_hz / 1e6, cfg.cf_hz / 1e6, cfg.freq_offset_hz / 1e6);
+        fflush(stdout);
+        g_rtl.api.close(dev);
+        return false;
+    }
+
     int eff_direct = cfg.direct_sampling;
-    if (eff_direct > 0 && cfg.cf_hz >= 29000000.0) {
-        printf("rtlsdr: VHF/UHF CF=%.3f MHz >= 29 MHz -> forcing Quadrature mode (direct_sampling=0)\n",
-               cfg.cf_hz / 1e6);
+    if (eff_direct > 0 && tuner_cf_hz >= 29000000.0) {
+        printf("rtlsdr: tuner CF=%.3f MHz >= 29 MHz -> forcing Quadrature mode (direct_sampling=0)\n",
+               tuner_cf_hz / 1e6);
         eff_direct = 0;
     }
     if (eff_direct > 0 && g_rtl.api.set_direct_sampling) {
@@ -307,8 +316,9 @@ bool rtlsdr_bridge_start(const RtlsdrConfig& cfg, double* out_actual_sr_hz)
         g_rtl.api.set_freq_correction(dev, cfg.ppm);
     }
 
-    if (g_rtl.api.set_center_freq(dev, static_cast<uint32_t>(std::llround(cfg.cf_hz))) != 0) {
-        printf("rtlsdr: warning: failed to tune CF=%.0f Hz (check direct sampling for HF on V3)\n", cfg.cf_hz);
+    if (g_rtl.api.set_center_freq(dev, static_cast<uint32_t>(std::llround(tuner_cf_hz))) != 0) {
+        printf("rtlsdr: warning: failed to tune tuner=%.0f Hz (RF CF=%.0f Hz, offset=%.0f Hz)\n",
+               tuner_cf_hz, cfg.cf_hz, cfg.freq_offset_hz);
     }
 
     // Query supported tuner gains
@@ -367,12 +377,20 @@ bool rtlsdr_bridge_start(const RtlsdrConfig& cfg, double* out_actual_sr_hz)
 
     if (out_actual_sr_hz) *out_actual_sr_hz = actual_sr;
 
-    const char* ds_name = (cfg.direct_sampling == 1) ? "I-branch" : ((cfg.direct_sampling == 2) ? "Q-branch" : "Quad");
-    printf("rtlsdr: streaming #%d '%s %s' (SN=%s) | CF=%.3f MHz | SR=%.0f Hz | gain=%s | AGC=%d | direct=%s | ppm=%d | biasT=%d\n",
-           dev_idx, manuf, prod, ser[0] ? ser : "-",
-           cfg.cf_hz / 1e6, actual_sr,
-           g_rtl.manual_gain ? (std::to_string(g_rtl.base_gain_tenth_db / 10.0).substr(0, 4) + " dB").c_str() : "AUTO",
-           cfg.rtl_agc ? 1 : 0, ds_name, cfg.ppm, cfg.bias_t ? 1 : 0);
+    const char* ds_name = (eff_direct == 1) ? "I-branch" : ((eff_direct == 2) ? "Q-branch" : "Quad");
+    if (cfg.freq_offset_hz != 0.0) {
+        printf("rtlsdr: streaming #%d '%s %s' (SN=%s) | RF=%.3f MHz (tuner=%.3f MHz, offset=%.3f MHz) | SR=%.0f Hz | gain=%s | AGC=%d | direct=%s | ppm=%d | biasT=%d\n",
+               dev_idx, manuf, prod, ser[0] ? ser : "-",
+               cfg.cf_hz / 1e6, tuner_cf_hz / 1e6, cfg.freq_offset_hz / 1e6, actual_sr,
+               g_rtl.manual_gain ? (std::to_string(g_rtl.base_gain_tenth_db / 10.0).substr(0, 4) + " dB").c_str() : "AUTO",
+               cfg.rtl_agc ? 1 : 0, ds_name, cfg.ppm, cfg.bias_t ? 1 : 0);
+    } else {
+        printf("rtlsdr: streaming #%d '%s %s' (SN=%s) | CF=%.3f MHz | SR=%.0f Hz | gain=%s | AGC=%d | direct=%s | ppm=%d | biasT=%d\n",
+               dev_idx, manuf, prod, ser[0] ? ser : "-",
+               cfg.cf_hz / 1e6, actual_sr,
+               g_rtl.manual_gain ? (std::to_string(g_rtl.base_gain_tenth_db / 10.0).substr(0, 4) + " dB").c_str() : "AUTO",
+               cfg.rtl_agc ? 1 : 0, ds_name, cfg.ppm, cfg.bias_t ? 1 : 0);
+    }
     fflush(stdout);
     return true;
 }

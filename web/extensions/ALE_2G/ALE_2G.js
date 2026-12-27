@@ -846,7 +846,7 @@ function ale_2g_tune_ack(f_kHz, go_back_override)
    if (ale.isActive && go_back_override != true) return;
    ale.freq = f_kHz;
    //ext_tune(f_kHz, 'usb', ext_zoom.CUR, undefined, undefined, undefined, {no_set_freq:1});
-   ext_tune(f_kHz, ale.lsb? 'lsb':'usb', ext_zoom.CUR);
+   ext_tune_rf(f_kHz, ale.lsb? 'lsb':'usb', ext_zoom.CUR);
 }
 
 function ale_2g_set_scan(val)
@@ -1073,7 +1073,7 @@ function ale_2g_f_limit_cb(path, idx, first)
 function ale_2g_f_limit_custom_cb(path, val)
 {
    var f_limit_kHz = val.toString().parseFloatWithUnits('kM', 1e-3);
-	f_limit_kHz = w3_clamp(f_limit_kHz, 1, 32000, 1);
+	f_limit_kHz = w3_clamp(f_limit_kHz, 1, 2000000, 1);
    console.log('ale_2g_f_limit_custom_cb path='+ path +' val='+ val +' f_limit_kHz='+ f_limit_kHz);
 	w3_set_value(path, f_limit_kHz);
 	ale.f_limit = f_limit_kHz * ale.f_sign;

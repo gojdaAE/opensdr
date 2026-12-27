@@ -1123,6 +1123,8 @@ int SNR_calc(SNR_meas_t* meas, int meas_type, int f_lo, int f_hi) {
     int b_lo = f_lo - freq_offset_kHz, b_hi = f_hi - freq_offset_kHz;
     int start = (float)WF_WIDTH * b_lo / ui_srate_kHz;
     int stop = (float)WF_WIDTH * b_hi / ui_srate_kHz;
+    start = CLAMP(start, 0, WF_WIDTH);
+    stop = CLAMP(stop, 0, WF_WIDTH);
     // printf("b_lo=%d b_hi=%d fo=%d s/s=%d/%d\n", b_lo, b_hi, (int) freq_offset_kHz, start, stop);
 
     for (i = (int)start; i < stop; i++) {

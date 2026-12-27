@@ -51,12 +51,14 @@ extern void fpga_free_wf(int wf_chan, int rx_chan);
 extern void fpga_read_wf(int wf_chan, void* buf, uint32_t size);
 #ifdef NATIVE_HARNESS
 extern void native_init_runtime();
+extern void fpga_wf_set_rate(int wf_chan, double fs_wf_hz);
 extern bool fpga_read_wf_pwr(int rx_chan, int zoom, int decim, uint64_t i_offset,
-                             double adc_clock_hz, int n_bins, float df_px_hz,
+                             double adc_clock_hz, int n_bins, float disp_fs_hz, float df_px_hz,
                              int interp_mode, int req_fps, float* pwr_out);
 extern void fpga_soft_sdr_get_json(char* buf, size_t buf_size);
 extern bool fpga_soft_sdr_save_kv(const char* kv_lines, char* err_buf, size_t err_size);
 extern double fpga_soft_sdr_scale_offset_khz();
+extern double fpga_soft_sdr_span_hz();
 extern double fpga_soft_sdr_active_cf_hz();
 extern double fpga_soft_sdr_active_sr_hz();
 #endif

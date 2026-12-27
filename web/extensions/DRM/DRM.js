@@ -1628,7 +1628,7 @@ function drm_set_freq(freq)
    // respect pb set in dx labels and in URL
    var pb_specified = (drm.pb_lo || drm.pb_hi || extint.override_pb);
    var saved_pb = pb_specified? ext_get_passband() : null;
-   ext_tune(drm.freq, 'drm', ext_zoom.ABS, zoom);
+   ext_tune_rf(drm.freq, 'drm', ext_zoom.ABS, zoom);
 
    if (pb_specified) {
       //console.log('drm_set_freq PB FROM PARAMS '+ drm.pb_lo +','+ drm.pb_hi +' override_pb='+ extint.override_pb);

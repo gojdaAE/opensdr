@@ -567,7 +567,7 @@ function navtex_pre_select_cb(path, idx, first)
       nt.freq_s = option.innerHTML;
       console.log('navtex_pre_select_cb opt.val='+ option.value +' freq_s='+ nt.freq_s);
       nt.freq = parseFloat(nt.freq_s);
-      ext_tune(nt.freq, nt.mode, nt.auto_zoom? ext_zoom.ABS : ext_zoom.CUR, navtex_auto_zoom(nt.shift));
+      ext_tune_rf(nt.freq, nt.mode, nt.auto_zoom? ext_zoom.ABS : ext_zoom.CUR, navtex_auto_zoom(nt.shift));
       navtex_setup();
 
       var pb_half = nt.shift/2 + nt.pb_skirt_width;
@@ -575,7 +575,7 @@ function navtex_pre_select_cb(path, idx, first)
       ext_set_passband(nt.cf - pb_half, nt.cf + pb_half);
 
       // set again to get correct freq given new passband
-      ext_tune(nt.freq, nt.mode, nt.auto_zoom? ext_zoom.ABS : ext_zoom.CUR, navtex_auto_zoom(nt.shift));
+      ext_tune_rf(nt.freq, nt.mode, nt.auto_zoom? ext_zoom.ABS : ext_zoom.CUR, navtex_auto_zoom(nt.shift));
 
       // if called directly instead of from menu callback, select menu item
       console.log('navtex_pre_select_cb path='+ path +' idx='+ idx);
