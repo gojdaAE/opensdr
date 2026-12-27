@@ -261,7 +261,7 @@ function ale_2g_controls_setup()
    var data_html =
       time_display_html('ale_2g') +
 
-      w3_div('id-ale_2g-data|left:150px; width:1044px; height:'+ px(ale.dataH) +'; overflow:hidden; position:relative; background-color:mediumBlue;',
+      w3_div('id-ale_2g-data|left:150px; width:1044px; height:'+ px(ale.dataH) +'; overflow:hidden; position:relative; background-color:var(--ui-bg-raised, #11161d);',
 			w3_div('id-ale_2g-console-msg w3-text-output w3-scroll-down w3-small w3-text-black|left: 10px; width:1024px; position:absolute; overflow-x:hidden;',
 			   '<pre><code id="id-ale_2g-console-msgs"></code></pre>'
 			)

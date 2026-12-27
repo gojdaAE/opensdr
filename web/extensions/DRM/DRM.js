@@ -1295,7 +1295,7 @@ function drm_desktop_controls_setup(w_multi)
                   )
                ),
 
-               w3_div('id-drm-panel-1-graph w3-show-block||color:mediumBlue',
+               w3_div('id-drm-panel-1-graph w3-show-block',
                   //w3_canvas('id-drm-graph-if', w_multi, h/2, { pad_top:pad, pad_bottom:pad/2 }),
                   //w3_canvas('id-drm-graph-snr', w_multi, h/2, { pad_top:pad, pad_bottom:pad/2, top:h/2 })
                   w3_canvas('id-drm-graph-if', w_multi, h/2 - pad*2 , { top:pad }),

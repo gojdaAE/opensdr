@@ -28,9 +28,9 @@ var extint = {
    
    // extensions not subject to DRM lockout
    // FIXME: allow C-side API to specify
-   no_lockout: [ 'noise_blank', 'noise_filter', 'ant_switch', 'iframe', 'colormap', 'devl', 'prefs' ],
-   use_rf_tab: [ 'ant_switch' ],
-   excl_devl: [ 'devl', 'digi_modes', 's4285', 'prefs' ],
+   no_lockout: [ 'noise_blank', 'noise_filter', 'iframe', 'colormap', 'prefs' ],
+   use_rf_tab: [],
+   excl_devl: [ 'devl', 'digi_modes', 's4285', 'prefs', 'ant_switch', 'DRM', 'Loran_C' ],
    
    OPT_NOLOCAL: 1,
 };
@@ -154,8 +154,10 @@ function ext_fit_controls_width_height()
 
    var frame_w = panel.offsetWidth - content.clientWidth;
    var frame_h = panel.offsetHeight - content.clientHeight;
-   var fitted_w = Math.max(panel.uiWidth, Math.ceil(content.scrollWidth + frame_w));
-   var fitted_h = Math.max(panel.uiHeight, Math.ceil(content.scrollHeight + frame_h));
+   var max_w = Math.max(320, (window.innerWidth || 1280) - 24);
+   var max_h = Math.max(180, (window.innerHeight || 720) - 160);
+   var fitted_w = Math.min(max_w, Math.max(panel.uiWidth, Math.ceil(content.scrollWidth + frame_w + 10)));
+   var fitted_h = Math.min(max_h, Math.max(panel.uiHeight, Math.ceil(content.scrollHeight + frame_h + 14)));
    if (fitted_w != panel.uiWidth || fitted_h != panel.uiHeight)
       panel_set_width_height('ext-controls', fitted_w, fitted_h);
 }

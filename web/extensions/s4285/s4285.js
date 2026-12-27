@@ -19,9 +19,10 @@ var s4285_max = 1;
 function s4285_clear()
 {
 	var c = s4285_canvas.ctx;
-	c.fillStyle = 'mediumBlue';
+	var isMod = document.documentElement && document.documentElement.classList.contains('ui-modern');
+	c.fillStyle = isMod ? '#0b1016' : 'mediumBlue';
 	c.fillRect(0, 0, 200, 200);
-	c.fillStyle = 'white';
+	c.fillStyle = isMod ? 'rgba(148,163,184,0.38)' : 'white';
 	c.fillRect(0, 100, 200, 1);
 	c.fillRect(100, 0, 1, 200);
 	ext_send('SET clear');
@@ -151,7 +152,7 @@ function s4285_controls_setup()
    var data_html =
       time_display_html('s4285') +
 
-      w3_div('id-s4285-data|left:100px; width:200px; height:200px; background-color:mediumBlue; overflow:hidden; position:relative;',
+      w3_div('id-s4285-data|left:100px; width:200px; height:200px; background-color:var(--ui-bg-raised, #0b1016); overflow:hidden; position:relative;',
    		'<canvas id="id-s4285-canvas" width="200" height="200" style="position:absolute"></canvas>'
       );
 

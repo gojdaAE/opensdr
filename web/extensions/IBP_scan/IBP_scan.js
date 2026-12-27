@@ -59,7 +59,7 @@ function ibp_controls_setup()
 
    var data_html =
       time_display_html('IBP_scan') +
-      w3_div('id-IBP-report|width:1024px; height:200px; overflow:hidden; position:relative; background-color:white;',
+      w3_div('id-IBP-report|width:1024px; height:200px; overflow:hidden; position:relative; background-color:var(--ui-bg-raised, #0d131a);',
          '<canvas id="id-IBP-canvas" width="1024" height="200" style="position:absolute"></canvas>'
       );
    
@@ -133,21 +133,23 @@ function ibp_controls_setup()
    var canv = w3_el('id-IBP-canvas');
    var label = '';
    if (canv) {
+      var isMod = document.documentElement && document.documentElement.classList.contains('ui-modern');
       var ctx = canv.getContext("2d");
-      ctx.fillStyle="#ffffff";
+      ctx.fillStyle = isMod ? "#0d131a" : "#ffffff";
       ctx.fillRect(0,0,1024,200);
       
-      ctx.font = "12px Arial";
-      ctx.fillStyle = "red";
+      ctx.font = '11px "Google Sans Code", ui-monospace, Consolas, monospace';
+      ctx.fillStyle = isMod ? "#79b8ff" : "red";
       ctx.textAlign = "center";
       
       w3_obj_enum(dx_ibp_stations, function(key, i, o) {
-         ctx.fillText(key, 102 + o.value*51, 16); 
+         ctx.fillText(key, 102 + o.value*51, 15); 
       });
 
+      ctx.fillStyle = isMod ? "#9aa6b2" : "red";
       for (i=0; i < 5; i++) {
          label = ibp.freqs[i];
-         ctx.fillText(label, 45, 36*i+40); 
+         ctx.fillText(label, 38, 36*i+40); 
       }
    }
 
@@ -238,7 +240,8 @@ function ibp_save_Canvas(d)
    var canv = w3_el('id-IBP-canvas');
    if (canv) {
       var ctx = canv.getContext("2d");
-      ctx.fillStyle = "black";
+      var isMod = document.documentElement && document.documentElement.classList.contains('ui-modern');
+      ctx.fillStyle = isMod ? "#f4f7fa" : "black";
       ctx.fillText(d.getUTCHours().leadingZeros() +':'+ d.getUTCMinutes().leadingZeros() +' UTC', 40, 16); 
 
       var imgURL = canv.toDataURL("image/png");
@@ -251,7 +254,7 @@ function ibp_save_Canvas(d)
       document.body.appendChild(dlLink);
       dlLink.click();
       document.body.removeChild(dlLink);
-      ctx.fillStyle = "#ffffff";
+      ctx.fillStyle = isMod ? "#0d131a" : "#ffffff";
       ctx.fillRect(0,0,75,19);
    }
 }
@@ -322,7 +325,7 @@ function IBP_scan_plot(oneline_image)
             ibp_save_Canvas(d);
             ibp.canvasSaved = true;
 
-            ctx.fillStyle="#ffffff";
+            ctx.fillStyle = (document.documentElement && document.documentElement.classList.contains('ui-modern')) ? "#0d131a" : "#ffffff";
             ctx.fillRect(plot_x-1,plot_y,1,35);  // unmark it
          }
       }     
@@ -346,7 +349,7 @@ function IBP_scan_plot(oneline_image)
          toggle_or_set_mute();
          setTimeout(function() { toggle_or_set_mute()}, 50000);
       }
-      ctx.fillStyle = "#000055";
+      ctx.fillStyle = (document.documentElement && document.documentElement.classList.contains('ui-modern')) ? "#151f2d" : "#000055";
       ctx.fillRect(plot_x,plot_y,50,35);
    } else {
       if (ibp.mindb_band[fb] != mindb) { 

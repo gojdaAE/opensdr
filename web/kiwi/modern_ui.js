@@ -59,6 +59,15 @@ function modern_ui_set_theme(theme, persist)
 
    var select = document.getElementById('id-ui-theme-select');
    if (select && select.value != theme) select.value = theme;
+   if (typeof mk_bands_scale == 'function' && typeof band_ctx != 'undefined' && band_ctx) {
+      try { mk_bands_scale(); } catch (e) {}
+   }
+   if (typeof smeter_init == 'function' && typeof sMeter_ctx != 'undefined' && sMeter_ctx) {
+      try { smeter_init(owrx.force_no_agc_thresh_smeter); } catch (e) {}
+   }
+   if (typeof S_meter_redraw == 'function' && typeof S_meter != 'undefined' && S_meter.data_canvas) {
+      try { S_meter_redraw(); } catch (e) {}
+   }
    return theme;
 }
 

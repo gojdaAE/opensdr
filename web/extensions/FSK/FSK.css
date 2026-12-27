@@ -1,7 +1,8 @@
 /* fsk.css */
 
 #id-fsk-console-msgs {
-   font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "WenQuanYi Micro Hei", monospace;
-   font-size: 14px;
-   line-height: 1.4;
+   font-family: var(--ui-mono, "SFMono-Regular", Consolas, "Liberation Mono", monospace), "Microsoft YaHei", "PingFang SC", "Noto Sans SC", monospace;
+   font-size: 13px;
+   line-height: 1.48;
+   color: var(--ui-text, #f4f7fa);
 }

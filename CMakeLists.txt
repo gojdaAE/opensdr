@@ -171,13 +171,10 @@ SET(EXTENSIONS
     ACARS
     AIS
     ALE_2G
-    ant_switch
     colormap
     CW_decoder
     CW_skimmer
-    devl
     digi_modes
-    DRM
     FAX
     FFT
     FSK
@@ -185,12 +182,10 @@ SET(EXTENSIONS
     IBP_scan
     iframe
     IQ_display
-    Loran_C
     NAVTEX
     noise_blank
     noise_filter
     S_meter
-    s4285
     space_weather
     SSTV
     timecode
@@ -283,6 +278,9 @@ set_source_files_properties(${SUPER_NR_SOURCES} PROPERTIES
 
 add_executable(websdr.bin ${KIWI_SRCS} ${EXT_SRCS}
     "${UPSTREAM_DIR}/rx/super_nr/super_nr.c"
+    "${UPSTREAM_DIR}/extensions/DRM/dream/resample/AudioResample.cpp"
+    "${UPSTREAM_DIR}/extensions/DRM/dream/resample/Resample.cpp"
+    "${UPSTREAM_DIR}/extensions/DRM/dream/resample/ResampleFilter.cpp"
     ${CMAKE_BINARY_DIR}/edata_always.cpp ${CMAKE_BINARY_DIR}/edata_always2.cpp ${CMAKE_BINARY_DIR}/edata_embed.cpp
 )
 #add_dependencies(websdr.bin kiwi_gen_h)
@@ -489,8 +487,8 @@ endif()
 
 # OpenSDR semantic version (encoded monotonically as maj, min*100+patch for update comparison)
 set(OPENSDR_VERSION_MAJ 1)
-set(OPENSDR_VERSION_MIN 1)
-set(OPENSDR_VERSION_PATCH 1)
+set(OPENSDR_VERSION_MIN 2)
+set(OPENSDR_VERSION_PATCH 0)
 math(EXPR OPENSDR_VERSION_ENCODED_MIN "${OPENSDR_VERSION_MIN} * 100 + ${OPENSDR_VERSION_PATCH}")
 
 if(NATIVE_HARNESS)
@@ -526,10 +524,9 @@ target_compile_definitions(websdr.bin PUBLIC
     USE_SSL
 
     # for extensions
-    DRM HAVE_DLFCN_H HAVE_MEMORY_H HAVE_STDINT_H HAVE_STDLIB_H HAVE_STRINGS_H
+    HAVE_DLFCN_H HAVE_MEMORY_H HAVE_STDINT_H HAVE_STDLIB_H HAVE_STRINGS_H
     HAVE_STRING_H STDC_HEADERS HAVE_INTTYPES_H HAVE_SYS_STAT_H
     HAVE_SYS_TYPES_H HAVE_UNISTD_H HAVE_LIBZ
-    HAVE_LIBFDK_AAC HAVE_USAC
     HFDL AIS
 )
 

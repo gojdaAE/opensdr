@@ -1,8 +1,7 @@
 /*
- * cw_decoder.h
- *
- *  Created on: 07.09.2017
- *      Author: danilo
+ * OpenSDR Modern Adaptive CW Decoder
+ * Exact-frequency Hann matched filter + AFC pitch tracker + dB Schmitt trigger +
+ * instant-lock bimodal WPM estimator + Latin/Cyrillic Morse token streaming.
  */
 
 #ifndef AUDIO_CW_CW_DECODER_H_
@@ -16,17 +15,14 @@
 
 typedef float float32_t;
 
-#define CW_DECODER_BLOCKSIZE_MIN		8
-#define CW_DECODER_BLOCKSIZE_MAX		128
-
-// @ srate 12 kHz gives 136.36 blk/s and bin size, 7.3 ms/blk
-#define CW_DECODER_BLOCKSIZE_DEFAULT	88
-
 void CwDecode_RxProcessor(int rx_chan, int chan, int nsamps, TYPEMONO16 *samps);
-void CwDecode_Init(int chan, int wpm = 0, int training_interval = 100);
+void CwDecode_Init(int rx_chan, int wpm = 0, int training_interval = 0);
+void CwDecode_Reset(int rx_chan);
 void CwDecode_pboff(int rx_chan, u4_t pboff);
+void CwDecode_passband(int rx_chan, int pb_lo, int pb_hi, int pboff);
+void CwDecode_afc(int rx_chan, int enable);
 void CwDecode_wsc(int rx_chan, int wsc);
-void CwDecode_threshold(int rx_chan, int type, int thresh);
-void CwDecode_wpm(int rx_chan, int wpm, int training_interval);
+void CwDecode_threshold(int rx_chan, int type, int param);
+void CwDecode_wpm(int rx_chan, int wpm, int training_interval = 0);
 
 #endif /* AUDIO_CW_CW_DECODER_H_ */

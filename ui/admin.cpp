@@ -1207,6 +1207,41 @@ void c2s_admin(void* param) {
                 }
                 continue;
             }
+
+            if (strcmp(cmd, "ADM snr_log_get") == 0) {
+                char jbuf[4096];
+                fpga_snr_log_get_cfg_json(jbuf, sizeof(jbuf));
+                send_msg_encoded(conn, "ADM", "snr_log_cfg", "%s", jbuf);
+                continue;
+            }
+
+            if (strncmp(cmd, "ADM snr_log_save=", 17) == 0) {
+                char* decoded = strdup(cmd + 17);
+                if (decoded) {
+                    kiwi_str_decode_inplace(decoded);
+                    char errbuf[256] = {};
+                    bool ok = fpga_snr_log_save_kv(decoded, errbuf, sizeof(errbuf));
+                    free(decoded);
+                    if (ok) {
+                        send_msg_encoded(conn, "ADM", "snr_log_saved", "{\"ok\":1}");
+                    } else {
+                        send_msg_encoded(conn, "ADM", "snr_log_saved", "{\"ok\":0,\"err\":\"%s\"}", errbuf);
+                    }
+                }
+                continue;
+            }
+
+            if (strcmp(cmd, "ADM snr_log_clear") == 0) {
+                fpga_snr_log_clear();
+                send_msg_encoded(conn, "ADM", "snr_log_saved", "{\"ok\":1,\"cleared\":1}");
+                continue;
+            }
+
+            if (strcmp(cmd, "ADM snr_log_sample") == 0) {
+                fpga_snr_log_sample_now();
+                send_msg_encoded(conn, "ADM", "snr_log_saved", "{\"ok\":1,\"sampled\":1}");
+                continue;
+            }
 #endif
 
 

@@ -114,7 +114,7 @@ function fft_clear()
       c.clearRect(0, 0, w, th);
 	   th = fft.integ_hdr;
 	}
-   c.fillStyle = 'mediumBlue';
+   c.fillStyle = (document.documentElement && document.documentElement.classList.contains('ui-modern')) ? '#0d131a' : 'mediumBlue';
    c.fillRect(0, 0, w, th);
    
 	if (fft.func == fft.func_e.SPEC) {
@@ -122,7 +122,7 @@ function fft_clear()
    }
 
 	c = fft.info_canvas.ctx;
-	c.fillStyle = '#575757';
+	c.fillStyle = (document.documentElement && document.documentElement.classList.contains('ui-modern')) ? '#141b24' : '#575757';
 	c.fillRect(0, 0, 256, 280);
 	
 	var left = w3_el('fft-controls-left');
@@ -305,7 +305,7 @@ function fft_controls_setup()
    var data_html =
       time_display_html('fft') +
 
-      w3_div('id-fft-data|left:150px; width:1024px; height:200px; background-color:mediumBlue; position:relative;',
+      w3_div('id-fft-data|left:150px; width:1024px; height:200px; background-color:var(--ui-bg-raised, #0d131a); position:relative;',
    		'<canvas id="id-fft-wf1-canvas" width="1024" height="188" style="position:absolute"></canvas>',
    		'<canvas id="id-fft-wf2-canvas" width="1024" height="188" style="position:absolute"></canvas>',
    		// after fft canvases so on top

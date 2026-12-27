@@ -48,8 +48,11 @@ x2
 #id-left-logo
 {
 	position: absolute;
-	top: 0px;
+	top: 3px;
 	left: 15px;
+	width: 54px;
+	height: 54px;
+	border-radius: 11px;
 }
 
 #id-left-logo-text

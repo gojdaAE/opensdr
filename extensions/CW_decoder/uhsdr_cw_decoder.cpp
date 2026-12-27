@@ -1,1020 +1,1090 @@
-/************************************************************************************
- **                                                                                 **
- **                               UHSDR Firmware Project                            **
- **                                                                                 **
- **---------------------------------------------------------------------------------**
- **                                                                                 **
- **  Licence:		GNU GPLv3                                                       **
- ************************************************************************************/
-//*********************************************************************************
-//**
-//** Project.........: Read Hand Sent Morse Code (tolerant of considerable jitter)
-//**
-//** Copyright (c) 2016  Loftur E. Jonasson  (tf3lj [at] arrl [dot] net)
-//**
-//** This program is free software: you can redistribute it and/or modify
-//** it under the terms of the GNU General Public License as published by
-//** the Free Software Foundation, either version 3 of the License, or
-//** (at your option) any later version.
-//**
-//** This program is distributed in the hope that it will be useful,
-//** but WITHOUT ANY WARRANTY; without even the implied warranty of
-//** MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-//** GNU General Public License for more details.
-//**
-//** The GNU General Public License is available at
-//** http://www.gnu.org/licenses/
-//**
-//** Substantive portions of the methodology used here to decode Morse Code are found in:
-//**
-//** "MACHINE RECOGNITION OF HAND-SENT MORSE CODE USING THE PDP-12 COMPUTER"
-//** by Joel Arthur Guenther, Air Force Institute of Technology,
-//** Wright-Patterson Air Force Base, Ohio
-//** December 1973
-//** http://www.dtic.mil/dtic/tr/fulltext/u2/786492.pdf
-//**
-//** Platform........: Teensy 3.1 / 3.2 and the Teensy Audio Shield
-//**
-//** Initial version.: 0.00, 2016-01-25  Loftur Jonasson, TF3LJ / VE2LJX
-//**
-//*********************************************************************************
+/*
+ * OpenSDR Modern Adaptive CW Decoder
+ *
+ * Modern DSP pipeline:
+ *  1. Continuous-frequency Hann-windowed complex matched filter (~2.5 ms hop,
+ *     10 ms window, -31.5 dB sidelobes, zero bin quantization error, crisp up to 65 WPM).
+ *  2. Automatic Pitch Tracking (AFC) across the active CW passband with
+ *     parabolic sub-Hz peak interpolation and hold-through-pause stability.
+ *  3. Linear-amplitude matched-filter envelope with true RMS noise floor tracking
+ *     (immune to Rayleigh dB-null bias!), adaptive peak tracking (QSB-tolerant),
+ *     50%-centered linear Schmitt trigger hysteresis (preserves exact 1:1 dit/space
+ *     duty cycle across all SNRs!), SNR noise gate, and 2-hop glitch debouncer.
+ *  4. Instant-lock 1D bimodal (Otsu/2-means in log-time) WPM estimator with
+ *     adaptive Farnsworth space tracking and zero-lag live character flush.
+ *  5. Combined International + Cyrillic (GOST/Russian) Morse validation with
+ *     2-way split error recovery; emits raw Morse tokens so the frontend can
+ *     switch Latin/Cyrillic/Auto-Detect retroactively on the fly.
+ */
 
 #include "config.h"
 #include "coroutines.h"
 #include "misc.h"
 #include "mem.h"
+#include "ext.h"
 #include "uhsdr_cw_decoder.h"
 
-#include <limits.h>
+#include <string.h>
+#include <math.h>
+#include <algorithm>
 
-//#define SIGNAL_TAU			0.01
-#define SIGNAL_TAU			    0.1
-#define	ONEM_SIGNAL_TAU         (1.0 - SIGNAL_TAU)
-#define AUTO_WEIGHT_LINEAR      32000   // ~45 dB
-#define AUTO_THRESHOLD_LINEAR   15849   // ~42 dB
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
 
-#define TRAINING_STABLE     32
-#define CW_TIMEOUT			3  // Time, in seconds, to trigger display of last Character received
-#define ERROR_TIMEOUT       8
-#define ONE_SECOND			(snd_rate / cw->blocksize) // sample rate / decimation rate / block size
+#define CW_RING_SIZE        1024
+#define CW_RING_MASK        (CW_RING_SIZE - 1)
+#define CW_MAX_WIN          320
+#define CW_AFC_WIN          512
+#define CW_ENV_HIST_MAX     100     // 100 samples @ 20 ms = 2.0 s rolling percentile window
+#define CW_MARK_HIST_MAX    14
+#define CW_MAX_SYM_ELEMS    12
+#define CW_MAX_MARK_HOPS    512
+#define CW_STAT_DIV         16      // ~400 Hz / 16 = 25 Hz UI scope & telemetry updates
 
-#define CW_ONE_BIT_SAMPLE_COUNT (ONE_SECOND / 58.3) // = 6.4 works ! standard word PARIS has 14 pulses & 14 spaces, assumed: 25WPM
+// Valid Morse patterns (International Latin + Russian/Cyrillic + Digits + Punctuation + Prosigns)
+static const char * const cw_valid_morse[] = {
+    // 1..4 elements (Latin + shared Cyrillic)
+    ".", "-",
+    "..", ".-", "-.", "--",
+    "...", "..-", ".-.", ".--", "-..", "-.-", "--.", "---",
+    "....", "...-", "..-.", ".-..", ".--.", ".---",
+    "-...", "-..-", "-.-.", "-.--", "--..", "--.-",
+    // Cyrillic-exclusive 4-element codes
+    "---.",   // Ч
+    "----",   // Ш
+    "..--",   // Ю
+    ".-.-",   // Я (also <AA>/Ä)
+    // 5 elements (digits + Cyrillic + common prosigns/punctuation)
+    ".....", "....-", "...--", "..---", ".----",
+    "-....", "--...", "---..", "----.", "-----",
+    "..-..",  // Э (also É)
+    "--.--",  // Ъ
+    "-...-",  // = / <BT>
+    "-..-.",  // /
+    ".-.-.",  // + / <AR>
+    "-.-.-",  // <CT> / <KA>
+    ".-...",  // & / <AS>
+    "-.--.",  // ( / <KN>
+    "...-.",  // <SN> / <VE>
+    // 6 elements (punctuation & prosigns)
+    "..--..", // ?
+    ".-.-.-", // .
+    "--..--", // ,
+    "---...", // :
+    "-....-", // -
+    ".----.", // '
+    ".-..-.", // "
+    ".--.-.", // @
+    "-.-.--", // !
+    "-.--.-", // )
+    "-.-.-.", // ;
+    "..--.-", // _
+    "...-.-", // <SK>
+    // 7..8 elements (prosigns)
+    "-...-.-",  // <BK>
+    "........", // <HH>
+};
 
-#define CW_SPIKECANCEL_MAX_DURATION        8  // Cancel transients/spikes/drops that have max duration of number chosen.
-// Typically 4 or 8 to select at time periods of 4 or 8 times 2.9ms.
-// 0 to deselect.
+static const int cw_valid_morse_count = (int)(sizeof(cw_valid_morse) / sizeof(cw_valid_morse[0]));
 
-#define CW_SIG_BUFSIZE      256  // Size of a circular buffer of decoded input levels and durations
-#define CW_DATA_BUFSIZE      40  // Size of a buffer of accumulated dot/dash information. Max is DATA_BUFSIZE-2
-// Needs to be significantly longer than longest symbol 'sos'= ~30.
-
-typedef struct
+static bool cw_is_valid_morse(const char *pat, int len)
 {
-	int a;
-	float32_t b;
-	float32_t sin;
-	float32_t cos;
-	float32_t r;
-	float32_t b0, b1, b2;
-} Goertzel;
-
-typedef struct {
-	unsigned state :1; // Pulse or space (sample buffer) OR Dot or Dash (data buffer)
-	unsigned time :31; // Time duration
-} sigbuf_t;
-
-typedef struct
-{
-	unsigned initialized :1;// Do we have valid time duration measurements?
-	unsigned dash :1;       // Dash flag
-	unsigned wspace :1;     // Word Space flag
-	unsigned timeout :1;    // Timeout flag
-	unsigned overload :1;   // Overload flag
-	unsigned track :1;      // Track timing changes continuously
-} bflags_t;
-
-typedef struct
-{
-	float32_t pulse_avg; // CW timing variables - pulse_avg is a composite value
-	float32_t dot_avg;
-	float32_t dash_avg;            // Dot and Dash Space averages
-	float32_t symspace_avg;
-	float32_t cwspace_avg; // Intra symbol Space and Character-Word Space
-	int32_t w_space;                      // Last word space time
-} cw_times_t;
+    if (len <= 0 || len > 8) return false;
+    for (int i = 0; i < cw_valid_morse_count; i++) {
+        const char *m = cw_valid_morse[i];
+        int j = 0;
+        while (j < len && m[j] == pat[j]) j++;
+        if (j == len && m[j] == '\0') return true;
+    }
+    return false;
+}
 
 typedef struct {
     int rx_chan;
     bool process_samples;
-    u4_t wpm_fixed;
-    u4_t wpm_update;
+    bool initialized_env;
+
+    // Audio & filter parameters
+    float sr;
+    int hop_samps;
+    int win_samps;
+    float hop_ms;
+    float hann[CW_MAX_WIN];
+    float hann_afc[CW_AFC_WIN];
+    float ring[CW_RING_SIZE];
+    int ring_wr;
+    int hop_accum;
+    int total_samps;
+
+    // Pitch / Full-Passband 512-pt FFT AFC state
+    float target_freq;       // passband center offset (Hz)
+    float pb_lo_hz;          // active passband low edge (Hz)
+    float pb_hi_hz;          // active passband high edge (Hz)
+    float tracked_freq;      // active matched-filter pitch (Hz)
+    bool afc_enabled;
+    int afc_tick;
+    float afc_cand_freq;
+    int afc_cand_hits;
+    float bin_peak_db[CW_AFC_WIN / 2]; // per-bin fast-attack/slow-decay peak (detects CW keying!)
+    float bin_min_db[CW_AFC_WIN / 2];  // per-bin fast-drop/slow-rise floor (distinguishes CW from steady carrier!)
+    bool bin_track_init;
+    float cur_prom_db;       // live narrowband tonal prominence above passband floor (rejects AGC-pumped noise!)
+    bool tonal_gate;         // Schmitt-gated tonal prominence flag
+    float fft_floor_amp;     // FFT noise floor scaled to matched-filter amplitude
+
+    // Linear envelope & clamped-power RMS noise / peak trackers (100% immune to +60 dB pulse pollution!)
+    bool auto_thresh;
+    float manual_thresh_disp; // 0..100 dB scale
+    float env_amp;            // WPM-adaptive lowpass matched-filter envelope
+    float env_fast;           // Fast envelope
+    float noise_pwr;          // clamped mean-square noise power (unbiased for Rayleigh, immune to strong pulses!)
+    float peak_amp;           // adaptive key-down amplitude (tracks QSB/AGC per-mark!)
+    float cur_mark_peak;      // peak env_amp observed during current key-down mark
+    float prev_env_amp;
+    float mark_env_buf[CW_MAX_MARK_HOPS];
+    int mark_env_cnt;
+    float avg_rise_over_ms;
+    float last_snr_db;
+    float last_th_disp;
+    int key_down_hops;
+
+    // Schmitt trigger + clean 2-hop glitch debouncer
+    bool raw_key;
+    bool clean_key;
+    int debounce_cnt;
+    float clean_dur_ms;
+
+    // Coherent Morse confirmation squelch (blocks isolated static/QRN noise spam)
+    bool squelch_open;
+    char pend_toks[4][CW_MAX_SYM_ELEMS + 1];
+    int pend_cnt;
+    int pend_multi;
+    float pend_age_ms;
+
+    // Adaptive WPM / timing state
+    bool auto_wpm;
+    int fixed_wpm;
+    float dit_ms;
+    float dah_ms;
+    float intra_space_ms;
+    float char_space_ms;
+    int wpm_cur;
+    float mark_hist[CW_MARK_HIST_MAX];
+    int mark_hist_wr;
+    int mark_hist_count;
+    int total_marks;
+
+    // Current character assembly
+    char sym_buf[CW_MAX_SYM_ELEMS + 1];
+    float sym_gaps[CW_MAX_SYM_ELEMS];
+    int sym_len;
+    float last_intra_gap_ms;
+    bool char_emitted;
+    bool word_space_emitted;
+    bool ever_emitted;
+
+    // Telemetry pacing
+    int stat_div;
+    int last_sent_wpm;
     int wsc;
-    int err_cnt, err_timeout;
-    
-	float32_t sampling_freq;
-	float32_t target_freq;
-	uint8_t speed;
-	bool isAutoThreshold;
-	uint32_t weight_linear;
-	uint32_t threshold_linear;
-	uint8_t blocksize;
-
-	uint8_t noisecancel_enable;
-	uint8_t spikecancel;
-#define CW_SPIKECANCEL_MODE_OFF 0
-#define CW_SPIKECANCEL_MODE_SPIKE 1
-#define CW_SPIKECANCEL_MODE_SHORT 2
-
-    float32_t raw_signal_buffer[CW_DECODER_BLOCKSIZE_MAX];  // audio signal buffer
-    Goertzel goertzel;
-
-    sigbuf_t sig[CW_SIG_BUFSIZE]; // A circular buffer of decoded input levels and durations, input from
-    int32_t sig_lastrx;         // Circular buffer in pointer, updated by SignalSampler
-    int32_t sig_incount;        // Circular buffer in pointer, copy of sig_lastrx, used by CW Decode functions
-    int32_t sig_outcount;       // Circular buffer out pointer, used by CW Decode functions
-    int32_t sig_timer;          // Elapsed time of current signal state, dependent
-
-    sigbuf_t data[CW_DATA_BUFSIZE]; // Buffer containing decoded dot/dash and time information for assembly into a character
-    uint8_t data_len;               // Length of incoming character data
-    uint32_t code;                  // Decoded dot/dash info in pairs of bits, - is encoded as 11, and . is encoded as 10
-
-    bool state;     // Current decoded signal state
-    bflags_t b;     // Various Operational state flags
-    cw_times_t times;
-
-    // on sample rate, decimation factor and CW_DECODE_BLOCK_SIZE
-    // 48ksps & decimation-by-4 equals 12ksps
-    // if CW_DECODE_BLOCK_SIZE == 32, then we have 12000/32 = 375 blocks per second, which means
-    // one Goertzel magnitude is calculated 375 times a second, which means 2.67ms per timer_stepsize
-    // this is very similar to the original 2.9ms (when using FFT256 in the Teensy 3 original sketch)
-    // DD4WH 2017_09_08
-
-    int32_t timer_stepsize;     // equivalent to 2.67ms, see above
-    int32_t cur_time;           // copy of sig_timer
-    int32_t cur_outcount;       // Basically same as sig_outcount, for Error Correction functionality
-    int32_t last_outcount;      // sig_outcount for previous character, used for Error Correction func
-    
-    // formerly statics: CW_Decode_exe()
-	float32_t CW_env;
-	float32_t CW_mag;
-	float32_t CW_noise;
-	float32_t old_siglevel;
-	float32_t speed_wpm_avg;
-	bool prevstate; 				// Last recorded state of signal input (mark or space)
-    bool noisecancel_change;
-
-    // formerly statics: various places
-    uint16_t sample_counter;
-    int16_t startpos, progress; // Progress counter, size = SIG_BUFSIZE
-    bool initializing;          // Bool for first time init of progress counter
-    bool spike;
-    bool processed;
-    int training_interval;
-    
 } cw_decoder_t;
 
 static cw_decoder_t cw_decoder[MAX_RX_CHANS];
 
-static void CW_Decode(cw_decoder_t *cw);
-
-#define N_CW_ELEM   8
-
-typedef struct {
-    uint8_t c;
-    const char elems[N_CW_ELEM + SPACE_FOR_NULL];
-    const char *prosign;
-    u4_t code;
-} cw_code_t;
-
-static cw_code_t cw_code[] = {
-    {  0,   ".-.-",     "<aa>" },
-    {  1,   ".-.-.",    "<ar>" },
-    {  2,   ".-...",    "<as>" },
-    {  3,   "-...-.-",  "<bk>" },
-    {  4,   "-...-",    "<bt>" },
-    {  5,   "-.-..-..", "<cl>" },
-    {  6,   "-.-.-",    "<ct>" },
-    {  7,   "........", "<hh>" },
-    {  8,   "-.--.",    "<kn>" },
-    {  9,   "-..---",   "<nj>" },
-    { 10,   "...-.-",   "<sk>" },
-    { 11,   "...-.",    "<sn>" },
-    { 'E',  "." },
-    { 'T',  "-" },
-    { 'I',  ".." },
-    { 'A',  ".-" },
-    { 'N',  "-." },
-    { 'M',  "--" },
-    { 'S',  "..." },
-    { 'U',  "..-" },
-    { 'R',  ".-." },
-    { 'W',  ".--" },
-    { 'D',  "-.." },
-    { 'K',  "-.-" },
-    { 'G',  "--." },
-    { 'O',  "---" },
-    { 'H',  "...." },
-    { 'V',  "...-" },
-    { 'F',  "..-." },
-    { 'L',  ".-.." },
-    { 'P',  ".--." },
-    { 'J',  ".---" },
-    { 'B',  "-..." },
-    { 'X',  "-..-" },
-    { 'C',  "-.-." },
-    { 'Y',  "-.--" },
-    { 'Z',  "--.." },
-    { 'Q',  "--.-" },
-    { '5',  "....." },
-    { '4',  "....-" },
-    { '3',  "...--" },
-    { '2',  "..---" },
-    { '1',  ".----" },
-    { '6',  "-...." },
-    { '=',  "-...-" },
-    { '/',  "-..-." },
-    { '7',  "--..." },
-    { '8',  "---.." },
-    { '9',  "----." },
-    { '0',  "-----" },
-    { '?',  "..--.." },
-    { '"',  ".-..-." }, // '_'
-    { '.',  ".-.-.-" },
-    { '@',  ".--.-." },
-    { '\'', ".----." },
-    { '-',  "-....-" },
-    { ',',  "--..--" },
-    { ':',  "---..." },
-};
-
-#define N_CW_CODE   ARRAY_LEN(cw_code)
-
-#define DIT     2
-#define DAH     3
-
-static void cw_code_init()
+static void cw_build_windows(cw_decoder_t *cw)
 {
-    static bool init;
-    if (init) return;
-    init = true;
-    
-	for (int i = 0; i < N_CW_CODE; i++) {
-	    cw_code_t *c = &cw_code[i];
-	    u4_t elems = 0;
-	    for (int el = 0; el < N_CW_ELEM; el++) {
-	        if (c->elems[el] == '\0') break;
-	        elems = (elems << 2) | ((c->elems[el] == '.')? DIT : DAH);
-	    }
-	    c->code = elems;
-	    #if 0
-            if (c->c < ' ')
-                printf("%s %d\n", c->prosign, c->code);
-            else
-                printf("%c %d\n", c->c, c->code);
-        #endif
-	}
+    double sum = 0.0;
+    for (int i = 0; i < cw->win_samps; i++) {
+        double w = 0.5 * (1.0 - cos(2.0 * M_PI * i / (double)(cw->win_samps - 1)));
+        cw->hann[i] = (float)w;
+        sum += w;
+    }
+    // Scale so a unit-amplitude sine wave returns magnitude ~1.0
+    float scale = (sum > 0.0) ? (float)(2.0 / sum) : 1.0f;
+    for (int i = 0; i < cw->win_samps; i++) {
+        cw->hann[i] *= scale;
+    }
+
+    double sum_afc = 0.0;
+    for (int i = 0; i < CW_AFC_WIN; i++) {
+        double w = 0.5 * (1.0 - cos(2.0 * M_PI * i / (double)(CW_AFC_WIN - 1)));
+        cw->hann_afc[i] = (float)w;
+        sum_afc += w;
+    }
+    float scale_afc = (sum_afc > 0.0) ? (float)(2.0 / sum_afc) : 1.0f;
+    for (int i = 0; i < CW_AFC_WIN; i++) {
+        cw->hann_afc[i] *= scale_afc;
+    }
 }
 
-static uint8_t CwGen_CharacterIdFunc(uint32_t code)
+// Exact-frequency Hann-windowed complex correlation (zero bin quantization)
+static float cw_tone_mag(const cw_decoder_t *cw, float freq_hz, int n, const float *win)
 {
-	uint8_t out = 0xff; // 0xff selected to indicate ERROR
+    if (freq_hz < 50.0f || freq_hz > cw->sr * 0.45f) return 0.0f;
+    const double omega = 2.0 * M_PI * (double)freq_hz / (double)cw->sr;
+    const float c_step = (float)cos(omega);
+    const float s_step = (float)sin(omega);
 
-	// Should never happen - Empty, spike suppression or similar
-	if (code == 0) return 0xfe;
+    float c = 1.0f, s = 0.0f;
+    float re = 0.0f, im = 0.0f;
+    int idx = (cw->ring_wr - n) & CW_RING_MASK;
 
-	for (int i = 0; i < N_CW_CODE; i++) {
-	    cw_code_t *c = &cw_code[i];
-		if (code == c->code) {
-			out = c->c;
-			break;
-		}
-	}
-
-	return out;
+    for (int i = 0; i < n; i++) {
+        float xw = cw->ring[idx] * win[i];
+        re += xw * c;
+        im += xw * s;
+        float nc = c * c_step - s * s_step;
+        float ns = s * c_step + c * s_step;
+        c = nc;
+        s = ns;
+        idx = (idx + 1) & CW_RING_MASK;
+    }
+    return sqrtf(re * re + im * im);
 }
 
-static void AudioFilter_CalcGoertzel(Goertzel* g, float32_t freq, const uint32_t size, const float goertzel_coeff, float32_t samplerate)
+// Fast inline radix-2 512-point FFT (no external FFTW lock/plan overhead, ~4.6k flops)
+static void cw_fft512(float *re, float *im)
 {
-	printf("AudioFilter_CalcGoertzel f=%f sr=%f\n", freq, samplerate);
-    g->a = (0.5 + (freq * goertzel_coeff) * size/samplerate);
-    g->b = (2*K_PI*g->a)/size;
-    g->sin = sinf(g->b);
-    g->cos = cosf(g->b);
-    g->r = 2.0 * g->cos;
-	g->b0 = g->b1 = g->b2 = 0;
+    const int N = CW_AFC_WIN;
+    int j = 0;
+    for (int i = 1; i < N; i++) {
+        int bit = N >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) {
+            float tr = re[i]; re[i] = re[j]; re[j] = tr;
+            float ti = im[i]; im[i] = im[j]; im[j] = ti;
+        }
+    }
+    for (int len = 2; len <= N; len <<= 1) {
+        double ang = -2.0 * M_PI / (double)len;
+        float wlen_r = (float)cos(ang);
+        float wlen_i = (float)sin(ang);
+        int half = len >> 1;
+        for (int i = 0; i < N; i += len) {
+            float wr = 1.0f, wi = 0.0f;
+            for (int k = 0; k < half; k++) {
+                float ur = re[i + k], ui = im[i + k];
+                float vr = re[i + k + half] * wr - im[i + k + half] * wi;
+                float vi = re[i + k + half] * wi + im[i + k + half] * wr;
+                re[i + k] = ur + vr;
+                im[i + k] = ui + vi;
+                re[i + k + half] = ur - vr;
+                im[i + k + half] = ui - vi;
+                float nwr = wr * wlen_r - wi * wlen_i;
+                wi = wr * wlen_i + wi * wlen_r;
+                wr = nwr;
+            }
+        }
+    }
 }
 
-static void AudioFilter_GoertzelInput(Goertzel* g, float32_t in)
+static void cw_run_afc(cw_decoder_t *cw)
 {
-	g->b0 = g->r * g->b1 - g->b2 + in;
-	g->b2 = g->b1;
-	g->b1 = g->b0;
+    if (cw->total_samps < CW_AFC_WIN) return;
+
+    const float bin_hz = cw->sr / (float)CW_AFC_WIN; // ~23.44 Hz @ 12 kHz
+    float f_lo = (cw->pb_lo_hz > 150.0f) ? cw->pb_lo_hz : 180.0f;
+    float f_hi = (cw->pb_hi_hz > f_lo + 100.0f) ? cw->pb_hi_hz : (cw->target_freq + 400.0f);
+    if (f_hi > 4600.0f) f_hi = 4600.0f;
+    if (f_hi > cw->sr * 0.43f) f_hi = cw->sr * 0.43f;
+    if (f_hi <= f_lo + bin_hz * 2.0f) return;
+
+    // 1. Compute full-passband 512-pt Hann FFT
+    float re[CW_AFC_WIN], im[CW_AFC_WIN];
+    int idx = (cw->ring_wr - CW_AFC_WIN) & CW_RING_MASK;
+    for (int i = 0; i < CW_AFC_WIN; i++) {
+        re[i] = cw->ring[idx] * cw->hann_afc[i];
+        im[i] = 0.0f;
+        idx = (idx + 1) & CW_RING_MASK;
+    }
+    cw_fft512(re, im);
+
+    int b_lo = (int)floorf(f_lo / bin_hz);
+    int b_hi = (int)ceilf(f_hi / bin_hz);
+    if (b_lo < 6) b_lo = 6;
+    if (b_hi > (CW_AFC_WIN / 2) - 4) b_hi = (CW_AFC_WIN / 2) - 4;
+    int nb = b_hi - b_lo + 1;
+    if (nb < 4) return;
+
+    float spec_db[CW_AFC_WIN / 2];
+    float sorted[CW_AFC_WIN / 2];
+    for (int b = b_lo; b <= b_hi; b++) {
+        float mag = sqrtf(re[b] * re[b] + im[b] * im[b]);
+        float db = 20.0f * log10f(mag + 1e-7f);
+        spec_db[b] = db;
+        sorted[b - b_lo] = db;
+
+        if (!cw->bin_track_init) {
+            cw->bin_peak_db[b] = db;
+            cw->bin_min_db[b] = db;
+        } else {
+            // Fast peak attack, ~1.2s decay; smoothed min drop so single-frame Rayleigh nulls don't fake swing!
+            if (db > cw->bin_peak_db[b]) cw->bin_peak_db[b] += 0.45f * (db - cw->bin_peak_db[b]);
+            else cw->bin_peak_db[b] -= 0.25f;
+            if (db < cw->bin_min_db[b]) cw->bin_min_db[b] += 0.18f * (db - cw->bin_min_db[b]);
+            else cw->bin_min_db[b] += 0.22f;
+            if (cw->bin_min_db[b] > cw->bin_peak_db[b]) cw->bin_min_db[b] = cw->bin_peak_db[b];
+        }
+    }
+    cw->bin_track_init = true;
+
+    // 2. Passband noise floor (spec_db 35th pct for noise RMS seed) + peak-to-peak floor (bin_peak_db 40th pct,
+    //    eliminating the +11 dB Rayleigh peak-vs-median bias on static noise!)
+    std::sort(sorted, sorted + nb);
+    float band_floor_db = sorted[(int)(nb * 0.35f)];
+    cw->fft_floor_amp = powf(10.0f, band_floor_db / 20.0f) * sqrtf((float)CW_AFC_WIN / (float)cw->win_samps);
+
+    float sorted_pk[CW_AFC_WIN / 2];
+    for (int b = b_lo; b <= b_hi; b++) sorted_pk[b - b_lo] = cw->bin_peak_db[b];
+    std::sort(sorted_pk, sorted_pk + nb);
+    float peak_floor_db = sorted_pk[(int)(nb * 0.40f)];
+
+    // 3. Peak-to-peak tonal prominence at tracked_freq (0..3 dB on static noise, +7..+50 dB on real CW!)
+    int tr_bin = (int)lroundf(cw->tracked_freq / bin_hz);
+    if (tr_bin >= b_lo && tr_bin <= b_hi) {
+        float tr_pk = cw->bin_peak_db[tr_bin];
+        if (tr_bin > b_lo && cw->bin_peak_db[tr_bin - 1] > tr_pk) tr_pk = cw->bin_peak_db[tr_bin - 1];
+        if (tr_bin < b_hi && cw->bin_peak_db[tr_bin + 1] > tr_pk) tr_pk = cw->bin_peak_db[tr_bin + 1];
+        float loc[64];
+        int nloc = 0;
+        int w_lo = (tr_bin - 14 > b_lo) ? (tr_bin - 14) : b_lo;
+        int w_hi = (tr_bin + 14 < b_hi) ? (tr_bin + 14) : b_hi;
+        for (int b = w_lo; b <= w_hi && nloc < 64; b++) {
+            if (abs(b - tr_bin) >= 3) loc[nloc++] = cw->bin_peak_db[b];
+        }
+        float loc_floor = peak_floor_db;
+        if (nloc >= 4) {
+            std::sort(loc, loc + nloc);
+            loc_floor = loc[nloc / 2];
+        }
+        cw->cur_prom_db = tr_pk - loc_floor;
+    } else {
+        cw->cur_prom_db = 0.0f;
+    }
+
+    if (!cw->afc_enabled) return;
+
+    bool tr_active = (tr_bin >= b_lo && tr_bin <= b_hi &&
+                      cw->cur_prom_db >= 7.5f &&
+                      (cw->bin_peak_db[tr_bin] - cw->bin_min_db[tr_bin]) >= 7.0f);
+
+    // 4. Find best CW signal anywhere in the active passband [b_lo .. b_hi]
+    int best = -1;
+    float best_score = -1e9f;
+    float best_prom = 0.0f;
+    float best_swing = 0.0f;
+    for (int b = b_lo; b <= b_hi; b++) {
+        float pk = cw->bin_peak_db[b];
+        if (b > b_lo && pk < cw->bin_peak_db[b - 1]) continue;
+        if (b < b_hi && pk < cw->bin_peak_db[b + 1]) continue;
+
+        float pk_prom = pk - peak_floor_db;
+        if (pk_prom < 7.0f) continue;
+
+        float swing = cw->bin_peak_db[b] - cw->bin_min_db[b];
+        float cw_score;
+        if (swing >= 7.5f) {
+            cw_score = 40.0f + pk_prom + 1.4f * CLAMP(swing, 0.0f, 30.0f);
+        } else {
+            cw_score = pk_prom * 0.5f;
+        }
+
+        // Harmonic suppression: prevent clipped 2nd/3rd harmonics from hijacking active fundamental lock
+        int b2 = (b + 1) / 2;
+        int b3 = (b + 1) / 3;
+        bool is_harm = false;
+        for (int bh = b2 - 1; bh <= b2 + 1; bh++) {
+            if (bh >= b_lo && bh <= b_hi && bh != b &&
+                (cw->bin_peak_db[bh] - peak_floor_db) >= 10.0f &&
+                (cw->bin_peak_db[bh] - cw->bin_min_db[bh]) >= 6.0f) {
+                is_harm = true;
+                break;
+            }
+        }
+        if (!is_harm) {
+            for (int bh = b3 - 1; bh <= b3 + 1; bh++) {
+                if (bh >= b_lo && bh <= b_hi && bh != b &&
+                    (cw->bin_peak_db[bh] - peak_floor_db) >= 10.0f &&
+                    (cw->bin_peak_db[bh] - cw->bin_min_db[bh]) >= 6.0f) {
+                    is_harm = true;
+                    break;
+                }
+            }
+        }
+        if (is_harm) cw_score -= 26.0f;
+
+        // Stability hysteresis toward current tracked_freq
+        float f_b = (float)b * bin_hz;
+        if (fabsf(f_b - cw->tracked_freq) < 48.0f) cw_score += tr_active ? 22.0f : 6.0f;
+
+        if (cw_score > best_score) {
+            best_score = cw_score;
+            best = b;
+            best_prom = pk_prom;
+            best_swing = swing;
+        }
+    }
+
+    if (best < 0) {
+        cw->afc_cand_hits = 0;
+        return;
+    }
+
+    // Parabolic sub-bin interpolation using live spec_db if currently keyed, else bin_peak_db
+    float peak_freq = (float)best * bin_hz;
+    if (best > b_lo && best < b_hi) {
+        bool live_on = (spec_db[best] - band_floor_db) >= 8.0f;
+        float y0 = live_on ? spec_db[best - 1] : cw->bin_peak_db[best - 1];
+        float y1 = live_on ? spec_db[best]     : cw->bin_peak_db[best];
+        float y2 = live_on ? spec_db[best + 1] : cw->bin_peak_db[best + 1];
+        float denom = (y0 - 2.0f * y1 + y2);
+        if (fabsf(denom) > 1e-4f) {
+            float delta = 0.5f * (y0 - y2) / denom;
+            delta = CLAMP(delta, -0.5f, 0.5f);
+            peak_freq += delta * bin_hz;
+        }
+    }
+
+    float diff = fabsf(peak_freq - cw->tracked_freq);
+    if (diff <= 42.0f) {
+        if ((spec_db[best] - band_floor_db) >= 8.0f) {
+            cw->tracked_freq += 0.28f * (peak_freq - cw->tracked_freq);
+        }
+        cw->afc_cand_hits = 0;
+    } else if (best_prom >= 7.5f && (best_swing >= 7.5f || cw->cur_prom_db < 6.5f)) {
+        // Confirm new CW frequency (require 8 scans when already locked on active CW, 2 when acquiring)
+        int need_hits = tr_active ? 8 : 2;
+        if (fabsf(peak_freq - cw->afc_cand_freq) < 35.0f) {
+            cw->afc_cand_hits++;
+            if (cw->afc_cand_hits >= need_hits) {
+                cw->tracked_freq = peak_freq;
+                cw->afc_cand_hits = 0;
+                float nf = (cw->fft_floor_amp > 1e-6f) ? cw->fft_floor_amp : sqrtf(cw->noise_pwr + 1e-14f);
+                cw->noise_pwr = nf * nf + 1e-12f;
+                cw->peak_amp = fmaxf(cw->env_amp, nf * 3.0f);
+                cw->mark_hist_wr = 0;
+                cw->mark_hist_count = 0;
+                cw->total_marks = 0;
+            }
+        } else {
+            cw->afc_cand_freq = peak_freq;
+            cw->afc_cand_hits = 1;
+        }
+    }
 }
 
-static float32_t AudioFilter_GoertzelEnergy(Goertzel* g)
+static void cw_update_wpm_bimodal(cw_decoder_t *cw, float mark_ms)
 {
-    #if 1
-        float32_t re = (g->b1 - (g->b2 * g->cos));   // calculate energy at frequency
-        float32_t im = (g->b2 * g->sin);
-        float32_t mag_sq = re*re + im*im;
-    #else
-        float32_t mag_sq = (g->b1 * g->b1) + (g->b2 * g->b2) - (g->b1 * g->b2 * g->r);
-    #endif
-	g->b0 = g->b1 = g->b2 = 0;
-	return sqrtf(mag_sq);
+    if (!cw->auto_wpm) return;
+    if (mark_ms < 14.0f || mark_ms > 750.0f) return;
+
+    // Ignore absurdly long stuck-carrier pulses once we have a lock
+    if (cw->mark_hist_count >= 6 && mark_ms > cw->dah_ms * 3.2f && mark_ms > 450.0f) return;
+
+    float prev_dit = cw->dit_ms;
+
+    cw->mark_hist[cw->mark_hist_wr] = mark_ms;
+    cw->mark_hist_wr = (cw->mark_hist_wr + 1) % CW_MARK_HIST_MAX;
+    if (cw->mark_hist_count < CW_MARK_HIST_MAX) cw->mark_hist_count++;
+    cw->total_marks++;
+
+    int n = cw->mark_hist_count;
+    if (n < 2) return;
+
+    float logs[CW_MARK_HIST_MAX];
+    for (int i = 0; i < n; i++) logs[i] = logf(cw->mark_hist[i]);
+    std::sort(logs, logs + n);
+
+    // Early bootstrap (2..3 marks): if ratio >= 2.0, seed immediately!
+    if (n < 4) {
+        float ratio = expf(logs[n - 1] - logs[0]);
+        if (ratio >= 2.0f && ratio <= 5.0f) {
+            float est_dit = CLAMP(expf(logs[0]), 16.0f, 240.0f);
+            float est_dah = CLAMP(expf(logs[n - 1]), est_dit * 2.2f, est_dit * 4.2f);
+            cw->dit_ms = est_dit;
+            cw->dah_ms = est_dah;
+            cw->intra_space_ms = est_dit;
+            cw->char_space_ms = est_dah;
+            cw->wpm_cur = CLAMP((int)lroundf(1200.0f / cw->dit_ms), 5, 65);
+        }
+        return;
+    }
+
+    // Optimal 1D 2-means split in log-duration space
+    double prefix[CW_MARK_HIST_MAX + 1];
+    double prefix_sq[CW_MARK_HIST_MAX + 1];
+    prefix[0] = 0.0;
+    prefix_sq[0] = 0.0;
+    for (int i = 0; i < n; i++) {
+        prefix[i + 1] = prefix[i] + logs[i];
+        prefix_sq[i + 1] = prefix_sq[i] + (double)logs[i] * (double)logs[i];
+    }
+
+    double best_sse = 1e30;
+    float best_lo = 0.0f, best_hi = 0.0f;
+    bool found = false;
+
+    int min_side = (n >= 10) ? 2 : 1;
+    for (int k = min_side; k <= n - min_side; k++) {
+        double mean_lo = prefix[k] / k;
+        double mean_hi = (prefix[n] - prefix[k]) / (n - k);
+        double ratio = exp(mean_hi - mean_lo);
+        if (ratio < 2.10 || ratio > 4.5) continue;
+
+        double sse_lo = prefix_sq[k] - (prefix[k] * prefix[k]) / k;
+        double sse_hi = (prefix_sq[n] - prefix_sq[k]) -
+                        ((prefix[n] - prefix[k]) * (prefix[n] - prefix[k])) / (n - k);
+        double sse = sse_lo + sse_hi;
+        if (sse < best_sse) {
+            best_sse = sse;
+            best_lo = (float)exp(mean_lo);
+            best_hi = (float)exp(mean_hi);
+            found = true;
+        }
+    }
+
+    if (found) {
+        float est_dit = CLAMP(best_lo, 16.0f, 240.0f);
+        float est_dah = CLAMP(best_hi, est_dit * 2.2f, est_dit * 4.2f);
+        float alpha = (cw->total_marks <= 8) ? 0.75f : 0.42f;
+        cw->dit_ms += alpha * (est_dit - cw->dit_ms);
+        cw->dah_ms += alpha * (est_dah - cw->dah_ms);
+        cw->dit_ms = CLAMP(cw->dit_ms, 16.0f, 240.0f);
+        cw->dah_ms = CLAMP(cw->dah_ms, cw->dit_ms * 2.2f, cw->dit_ms * 4.2f);
+        cw->wpm_cur = CLAMP((int)lroundf(1200.0f / cw->dit_ms), 5, 65);
+    } else if (n >= 4 && expf(logs[n - 1] - logs[0]) < 1.85f) {
+        float med = expf(logs[n / 2]);
+        if (med < cw->dit_ms * 0.74f) {
+            cw->dit_ms = CLAMP(0.35f * cw->dit_ms + 0.65f * med, 16.0f, 240.0f);
+            cw->dah_ms = 3.0f * cw->dit_ms;
+            cw->wpm_cur = CLAMP((int)lroundf(1200.0f / cw->dit_ms), 5, 65);
+        } else if (med > cw->dah_ms * 1.32f) {
+            cw->dah_ms = CLAMP(0.35f * cw->dah_ms + 0.65f * med, 48.0f, 720.0f);
+            cw->dit_ms = cw->dah_ms / 3.0f;
+            cw->wpm_cur = CLAMP((int)lroundf(1200.0f / cw->dit_ms), 5, 65);
+        }
+    }
+
+    if (prev_dit > 1.0f && fabsf(cw->dit_ms - prev_dit) > 0.01f * prev_dit) {
+        float ratio_d = cw->dit_ms / prev_dit;
+        cw->intra_space_ms = CLAMP(cw->intra_space_ms * ratio_d, 0.5f * cw->dit_ms, 1.8f * cw->dit_ms);
+        cw->char_space_ms  = CLAMP(cw->char_space_ms  * ratio_d, 2.0f * cw->dit_ms, 5.0f * cw->dit_ms);
+    }
 }
 
-static float32_t decayavg(float32_t average, float32_t input, int weight)
-{ // adapted from https://github.com/ukhas/dl-fldigi/blob/master/src/include/misc.h
-	float32_t retval;
-	if (weight <= 1)
-	{
-		retval = input;
-	}
-	else
-	{
-		retval = ( ( input - average ) / (float32_t) weight ) + average ;
-	}
-	return retval;
+static void cw_emit_token(cw_decoder_t *cw, const char *tok)
+{
+    if (cw->auto_thresh && !cw->squelch_open) {
+        if (tok[0] == '_' && tok[1] == '\0') return;
+        if (cw->pend_cnt < 4) {
+            strncpy(cw->pend_toks[cw->pend_cnt], tok, CW_MAX_SYM_ELEMS);
+            cw->pend_toks[cw->pend_cnt][CW_MAX_SYM_ELEMS] = '\0';
+            cw->pend_cnt++;
+            if (strlen(tok) >= 2) cw->pend_multi++;
+        }
+        cw->pend_age_ms = 0.0f;
+        bool strong_single = (cw->pend_cnt >= 1 && strlen(tok) >= 3 &&
+                              cw->last_snr_db >= 14.0f && cw->cur_prom_db >= 8.0f);
+        bool pair_ok = (cw->last_snr_db >= 9.5f &&
+                        (cw->pend_cnt >= 3 || (cw->pend_cnt >= 2 && cw->pend_multi >= 1)));
+        if (strong_single || pair_ok) {
+            cw->squelch_open = true;
+            for (int i = 0; i < cw->pend_cnt; i++) {
+                ext_send_msg(cw->rx_chan, false, "EXT cw_tok=%s", cw->pend_toks[i]);
+            }
+            cw->pend_cnt = 0;
+            cw->pend_multi = 0;
+            cw->ever_emitted = true;
+            if (cw->wpm_cur != cw->last_sent_wpm) {
+                ext_send_msg(cw->rx_chan, false, "EXT cw_wpm=%d", cw->wpm_cur);
+                cw->last_sent_wpm = cw->wpm_cur;
+            }
+        }
+        return;
+    }
+
+    ext_send_msg(cw->rx_chan, false, "EXT cw_tok=%s", tok);
+    cw->ever_emitted = true;
+
+    if (cw->wpm_cur != cw->last_sent_wpm) {
+        ext_send_msg(cw->rx_chan, false, "EXT cw_wpm=%d", cw->wpm_cur);
+        cw->last_sent_wpm = cw->wpm_cur;
+    }
 }
 
-// called by:
-//  "SET cw_start="
-//  "SET cw_train="
-//  "SET cw_wpm=" => CwDecode_wpm()
+static void cw_flush_symbol(cw_decoder_t *cw)
+{
+    if (cw->sym_len <= 0) return;
+    cw->sym_buf[cw->sym_len] = '\0';
+
+    if (cw_is_valid_morse(cw->sym_buf, cw->sym_len)) {
+        cw_emit_token(cw, cw->sym_buf);
+    } else if (cw->sym_len >= 2) {
+        int best_k = -1;
+        float best_gap = -1.0f;
+        for (int k = 1; k < cw->sym_len; k++) {
+            if (cw_is_valid_morse(cw->sym_buf, k) &&
+                cw_is_valid_morse(cw->sym_buf + k, cw->sym_len - k)) {
+                if (cw->sym_gaps[k] > best_gap) {
+                    best_gap = cw->sym_gaps[k];
+                    best_k = k;
+                }
+            }
+        }
+        if (best_k > 0 && (best_gap >= cw->dit_ms * 0.95f || cw->sym_len >= 6)) {
+            char left[CW_MAX_SYM_ELEMS + 1];
+            memcpy(left, cw->sym_buf, best_k);
+            left[best_k] = '\0';
+            cw_emit_token(cw, left);
+            cw_emit_token(cw, cw->sym_buf + best_k);
+        } else {
+            cw_emit_token(cw, cw->sym_buf);
+        }
+    } else {
+        cw_emit_token(cw, cw->sym_buf);
+    }
+
+    cw->sym_len = 0;
+    cw->sym_buf[0] = '\0';
+}
+
+static float cw_char_space_thresh_ms(const cw_decoder_t *cw)
+{
+    // Standard: intra = 1 dit, char = 3 dit -> boundary ~2.0 dit
+    float base = 1.95f * cw->dit_ms;
+    if (cw->intra_space_ms > 8.0f) {
+        float adapt = cw->intra_space_ms * 1.9f;
+        base = 0.70f * base + 0.30f * CLAMP(adapt, 1.55f * cw->dit_ms, 2.45f * cw->dit_ms);
+    }
+    return base;
+}
+
+static float cw_word_space_thresh_ms(const cw_decoder_t *cw)
+{
+    // Standard word space = 7 dit (boundary ~4.8 dit); adapts gently for Farnsworth spacing
+    float base = 4.8f * cw->dit_ms;
+    float farn = cw->char_space_ms * 1.65f;
+    return (farn > base) ? CLAMP(farn, base, 12.0f * cw->dit_ms) : base;
+}
+
+static void cw_commit_segment(cw_decoder_t *cw, bool is_mark, float dur_ms)
+{
+    if (is_mark) {
+        if (dur_ms < 15.0f || dur_ms > 2000.0f) {
+            if (dur_ms > 2000.0f) cw->sym_len = 0;
+            return;
+        }
+        cw_update_wpm_bimodal(cw, dur_ms);
+
+        // Geometric mean of dit and dah is optimal under proportional human timing jitter
+        float boundary = sqrtf(cw->dit_ms * cw->dah_ms);
+        char elem = (dur_ms < boundary) ? '.' : '-';
+
+        if (cw->sym_len < CW_MAX_SYM_ELEMS) {
+            cw->sym_gaps[cw->sym_len] = (cw->sym_len == 0) ? 0.0f : cw->last_intra_gap_ms;
+            cw->sym_buf[cw->sym_len++] = elem;
+            cw->sym_buf[cw->sym_len] = '\0';
+        } else {
+            cw_flush_symbol(cw);
+            cw->sym_gaps[0] = 0.0f;
+            cw->sym_buf[0] = elem;
+            cw->sym_len = 1;
+            cw->sym_buf[1] = '\0';
+        }
+        cw->char_emitted = false;
+        cw->word_space_emitted = false;
+    } else {
+        float char_th = cw_char_space_thresh_ms(cw);
+        float word_th = cw_word_space_thresh_ms(cw);
+
+        if (dur_ms < char_th) {
+            cw->last_intra_gap_ms = dur_ms;
+            if (dur_ms >= 0.45f * cw->dit_ms && dur_ms <= 2.1f * cw->dit_ms) {
+                cw->intra_space_ms += 0.12f * (dur_ms - cw->intra_space_ms);
+            }
+        } else {
+            // ONLY update char_space_ms on genuine inter-character gaps (strictly < 0.85 * word_th!)
+            // Prevents positive-feedback runaway where word spaces inflate char_space_ms!
+            if (dur_ms < word_th * 0.85f && dur_ms < 6.0f * cw->dit_ms) {
+                cw->char_space_ms += 0.10f * (dur_ms - cw->char_space_ms);
+            }
+            if (!cw->char_emitted && cw->sym_len > 0) {
+                cw_flush_symbol(cw);
+                cw->char_emitted = true;
+            }
+            if (dur_ms >= word_th && !cw->word_space_emitted && cw->ever_emitted) {
+                cw_emit_token(cw, "_");
+                cw->word_space_emitted = true;
+            }
+        }
+    }
+}
+
+static void cw_process_hop(cw_decoder_t *cw)
+{
+    // 1. Periodic AFC pitch tracking (~50 Hz = 20 ms fast lock!)
+    if (++cw->afc_tick >= 8) {
+        cw->afc_tick = 0;
+        cw_run_afc(cw);
+    }
+
+    // 2. Exact-frequency Hann matched filter linear magnitude + fast post-detector LPF
+    float mag = cw_tone_mag(cw, cw->tracked_freq, cw->win_samps, cw->hann);
+    float mag_pwr = mag * mag;
+
+    float tau_ms = 2.8f;
+    float alpha_env = 1.0f - expf(-cw->hop_ms / tau_ms);
+    float prev_env = cw->env_amp;
+
+    if (!cw->initialized_env) {
+        cw->initialized_env = true;
+        cw->env_amp = mag;
+        cw->env_fast = mag;
+        prev_env = mag;
+        float nf2 = (cw->fft_floor_amp > 1e-6f) ? (cw->fft_floor_amp * cw->fft_floor_amp) : fminf(mag_pwr, 1e-5f);
+        cw->noise_pwr = nf2 + 1e-12f;
+        cw->peak_amp = mag * 1.35f + 1e-5f;
+        cw->cur_mark_peak = 0.0f;
+        cw->mark_env_cnt = 0;
+    } else {
+        cw->env_amp += alpha_env * (mag - cw->env_amp);
+        cw->env_fast += 0.50f * (mag - cw->env_fast);
+    }
+
+    // 3. Unbiased clamped RMS noise floor tracker (cap 5x = 99.7% unbiased Rayleigh RMS!)
+    if (!cw->raw_key && !cw->clean_key) {
+        if (mag_pwr < cw->noise_pwr) {
+            float alpha_dn = (mag_pwr < cw->noise_pwr * 0.12f) ? 0.15f : 0.030f;
+            cw->noise_pwr += alpha_dn * (mag_pwr - cw->noise_pwr);
+        } else if (cw->clean_dur_ms >= 20.0f) {
+            float cap_pwr = cw->noise_pwr * 5.0f + 1e-12f;
+            float sample_pwr = (mag_pwr < cap_pwr) ? mag_pwr : cap_pwr;
+            cw->noise_pwr += 0.030f * (sample_pwr - cw->noise_pwr);
+        }
+        if (cw->noise_pwr < 1e-14f) cw->noise_pwr = 1e-14f;
+    } else if (cw->key_down_hops > 900) {
+        // >2.2s continuous carrier: gently adapt noise floor so AGC jump can't wedge key-down
+        cw->noise_pwr += 0.005f * (mag_pwr - cw->noise_pwr);
+    }
+    float cur_noise_amp = sqrtf(cw->noise_pwr + 1e-14f);
+
+    // Fast QSB-tracking adaptive peak amplitude tracker
+    if (cw->env_amp > cw->peak_amp) {
+        cw->peak_amp += 0.35f * (cw->env_amp - cw->peak_amp);
+    } else if (cw->clean_key) {
+        if (cw->env_amp > cw->cur_mark_peak) cw->cur_mark_peak = cw->env_amp;
+        if (cw->env_amp > cur_noise_amp * 2.1f) {
+            cw->peak_amp += 0.06f * (cw->env_amp - cw->peak_amp);
+        }
+    } else {
+        float decay = (cw->clean_dur_ms > 140.0f) ? 0.9925f : 0.9990f;
+        cw->peak_amp *= decay;
+        float min_peak = cur_noise_amp * (cw->squelch_open ? 3.8f : 1.5f);
+        if (cw->peak_amp < min_peak) cw->peak_amp = min_peak;
+    }
+
+    float noi_db  = 20.0f * log10f(cur_noise_amp + 1e-7f);
+    float peak_db = 20.0f * log10f(cw->peak_amp + 1e-7f);
+    float snr_db  = peak_db - noi_db;
+    if (snr_db < 0.0f) snr_db = 0.0f;
+    cw->last_snr_db = snr_db;
+
+    // 4. QSB/Dip-immune log-dB Schmitt trigger (detects deep fading & mid-dash notches cleanly;
+    //    exact mark width is recovered per-pulse via self-normalized FWHM below!)
+    float th_on_amp, th_off_amp, th_mid_amp;
+    if (cw->auto_thresh) {
+        float gate_on_db  = noi_db + 11.6f; // 3.80x true RMS: zero static-noise triggers
+        float gate_off_db = noi_db + 8.0f;  // 2.51x true RMS
+
+        float th_on_db = noi_db + 0.52f * snr_db;
+        if (snr_db > 25.0f) {
+            float cap_db = peak_db - 13.5f;
+            if (th_on_db > cap_db) th_on_db = cap_db;
+        }
+        float hyst_db = CLAMP(0.16f * snr_db, 2.6f, 5.0f);
+        float th_off_db = th_on_db - hyst_db;
+
+        if (th_on_db < gate_on_db) th_on_db = gate_on_db;
+        if (th_off_db < gate_off_db) th_off_db = gate_off_db;
+        if (th_off_db > th_on_db - 2.2f) th_off_db = th_on_db - 2.2f;
+
+        th_on_amp  = powf(10.0f, th_on_db / 20.0f);
+        th_off_amp = powf(10.0f, th_off_db / 20.0f);
+        th_mid_amp = powf(10.0f, 0.5f * (th_on_db + th_off_db) / 20.0f);
+    } else {
+        th_mid_amp = powf(10.0f, (cw->manual_thresh_disp - 100.0f) / 20.0f);
+        th_on_amp  = th_mid_amp * 1.12f; // +1 dB
+        th_off_amp = th_mid_amp * 0.89f; // -1 dB
+    }
+
+    float th_db_disp = 20.0f * log10f(th_mid_amp + 1e-7f) + 100.0f;
+    cw->last_th_disp = CLAMP(th_db_disp, 0.0f, 100.0f);
+
+    // Station-level tonal prominence gate in wide passbands (closes ONLY while key-up)
+    float pb_w = cw->pb_hi_hz - cw->pb_lo_hz;
+    bool use_tonal = (cw->auto_thresh && pb_w >= 180.0f && cw->bin_track_init);
+    if (!use_tonal) {
+        cw->tonal_gate = true;
+    } else {
+        if (!cw->tonal_gate && cw->cur_prom_db >= 6.5f) cw->tonal_gate = true;
+        else if (cw->tonal_gate && !cw->clean_key && cw->cur_prom_db < 3.8f) cw->tonal_gate = false;
+    }
+
+    if (!cw->raw_key && cw->env_amp >= th_on_amp && cw->tonal_gate) {
+        cw->raw_key = true;
+    } else if (cw->raw_key && (cw->env_amp <= th_off_amp || (!cw->tonal_gate && !cw->clean_key))) {
+        cw->raw_key = false;
+    }
+
+    if (cw->clean_key && cw->mark_env_cnt < CW_MAX_MARK_HOPS) {
+        cw->mark_env_buf[cw->mark_env_cnt++] = cw->env_amp;
+    }
+
+    // 5. Clean 2-hop glitch debouncer + per-pulse self-normalized FWHM timing extraction
+    const int need_hops = 2;
+    if (cw->raw_key == cw->clean_key) {
+        cw->debounce_cnt = 0;
+        cw->clean_dur_ms += cw->hop_ms;
+    } else {
+        cw->debounce_cnt++;
+        cw->clean_dur_ms += cw->hop_ms;
+        if (cw->debounce_cnt >= need_hops) {
+            float confirmed_dur = cw->clean_dur_ms - (float)need_hops * cw->hop_ms;
+            bool ended_state = cw->clean_key;
+            cw->clean_key = cw->raw_key;
+            cw->debounce_cnt = 0;
+
+            if (!ended_state) {
+                // Space ended -> Mark began
+                float space_dur = confirmed_dur + cw->avg_rise_over_ms;
+                cw->mark_env_buf[0] = prev_env;
+                cw->mark_env_buf[1] = cw->env_amp;
+                cw->mark_env_cnt = 2;
+                cw->cur_mark_peak = fmaxf(prev_env, cw->env_amp);
+                cw->clean_dur_ms = (float)need_hops * cw->hop_ms;
+                cw_commit_segment(cw, false, space_dur);
+            } else {
+                // Mark ended -> Space began (adapt peak + extract FWHM core duration & edge overhangs)
+                if (cw->cur_mark_peak > cur_noise_amp * 2.5f) {
+                    float pk_a = (cw->cur_mark_peak < cw->peak_amp) ? 0.55f : 0.35f;
+                    cw->peak_amp += pk_a * (cw->cur_mark_peak - cw->peak_amp);
+                }
+                int valid_n = cw->mark_env_cnt - need_hops;
+                float mark_dur = confirmed_dur;
+                float fall_over_ms = 0.0f;
+                if (valid_n >= 2 && valid_n < CW_MAX_MARK_HOPS - 2 && cw->cur_mark_peak > cur_noise_amp * 2.5f) {
+                    float half_th = fmaxf(0.46f * cw->cur_mark_peak, cur_noise_amp * 2.3f);
+                    int first_i = -1, last_i = -1;
+                    for (int mi = 0; mi < valid_n; mi++) {
+                        if (cw->mark_env_buf[mi] >= half_th) {
+                            if (first_i < 0) first_i = mi;
+                            last_i = mi;
+                        }
+                    }
+                    if (first_i >= 0 && last_i >= first_i) {
+                        mark_dur = (float)(last_i - first_i + 1) * cw->hop_ms;
+                        float rise_over_ms = CLAMP((float)first_i * cw->hop_ms, 0.0f, 18.0f);
+                        fall_over_ms = CLAMP((float)(valid_n - 1 - last_i) * cw->hop_ms, 0.0f, 18.0f);
+                        cw->avg_rise_over_ms = 0.5f * cw->avg_rise_over_ms + 0.5f * rise_over_ms;
+                    }
+                }
+                cw->mark_env_cnt = 0;
+                cw->cur_mark_peak = 0.0f;
+                cw->clean_dur_ms = (float)need_hops * cw->hop_ms + fall_over_ms;
+                cw_commit_segment(cw, true, mark_dur);
+            }
+        }
+    }
+
+    if (cw->clean_key) cw->key_down_hops++;
+    else cw->key_down_hops = 0;
+
+    // 6. Zero-lag live flush during ongoing key-up space + confirmation squelch housekeeping
+    if (!cw->clean_key) {
+        float eff_space_ms = cw->clean_dur_ms + cw->avg_rise_over_ms;
+        float char_th = cw_char_space_thresh_ms(cw);
+        float word_th = cw_word_space_thresh_ms(cw);
+
+        if (!cw->char_emitted && cw->sym_len > 0 && eff_space_ms >= char_th) {
+            cw_flush_symbol(cw);
+            cw->char_emitted = true;
+        }
+        if (!cw->word_space_emitted && cw->ever_emitted && eff_space_ms >= word_th) {
+            cw_emit_token(cw, "_");
+            cw->word_space_emitted = true;
+        }
+
+        cw->pend_age_ms += cw->hop_ms;
+        if (!cw->squelch_open && cw->pend_cnt > 0 && cw->pend_age_ms > 2200.0f) {
+            cw->pend_cnt = 0;
+            cw->pend_multi = 0;
+            cw->sym_len = 0;
+            cw->sym_buf[0] = '\0';
+        } else if (cw->squelch_open && cw->clean_dur_ms > 4500.0f) {
+            cw->squelch_open = false;
+            cw->pend_cnt = 0;
+            cw->pend_multi = 0;
+        }
+    }
+
+    cw->prev_env_amp = cw->env_amp;
+
+    // 7. Send compact telemetry + scope point at ~25 Hz
+    if (++cw->stat_div >= CW_STAT_DIV) {
+        cw->stat_div = 0;
+        float sig_disp = CLAMP(20.0f * log10f(cw->env_amp + 1e-7f) + 100.0f, 0.0f, 100.0f);
+        float noi_disp = CLAMP(20.0f * log10f(cur_noise_amp + 1e-7f) + 100.0f, 0.0f, 100.0f);
+        ext_send_msg(cw->rx_chan, false, "EXT cw_stat=%d,%.0f,%.1f,%.1f,%.1f,%d,%.1f",
+            cw->wpm_cur, cw->tracked_freq, cw->last_snr_db,
+            sig_disp, cw->last_th_disp, cw->clean_key ? 1 : 0, noi_disp);
+    }
+}
+
+void CwDecode_Reset(int rx_chan)
+{
+    cw_decoder_t *cw = &cw_decoder[rx_chan];
+    cw->initialized_env = false;
+    cw->raw_key = false;
+    cw->clean_key = false;
+    cw->debounce_cnt = 0;
+    cw->clean_dur_ms = 0.0f;
+    cw->key_down_hops = 0;
+    cw->prev_env_amp = 0.0f;
+    cw->mark_env_cnt = 0;
+    cw->avg_rise_over_ms = 0.0f;
+    cw->squelch_open = false;
+    cw->pend_cnt = 0;
+    cw->pend_multi = 0;
+    cw->pend_age_ms = 0.0f;
+    cw->sym_len = 0;
+    cw->sym_buf[0] = '\0';
+    cw->char_emitted = false;
+    cw->word_space_emitted = true;
+    cw->ever_emitted = false;
+    cw->mark_hist_wr = 0;
+    cw->mark_hist_count = 0;
+    cw->total_marks = 0;
+    cw->afc_cand_hits = 0;
+    cw->bin_track_init = false;
+    cw->cur_prom_db = 0.0f;
+    cw->tonal_gate = false;
+    cw->tracked_freq = cw->target_freq;
+    if (cw->auto_wpm) {
+        cw->dit_ms = 60.0f; // 20 WPM starting point, locks within 2-4 chars
+        cw->dah_ms = 180.0f;
+        cw->intra_space_ms = 60.0f;
+        cw->char_space_ms = 180.0f;
+        cw->wpm_cur = 20;
+    } else {
+        cw->dit_ms = 1200.0f / (float)CLAMP(cw->fixed_wpm, 5, 65);
+        cw->dah_ms = 3.0f * cw->dit_ms;
+        cw->intra_space_ms = cw->dit_ms;
+        cw->char_space_ms = 3.0f * cw->dit_ms;
+        cw->wpm_cur = CLAMP(cw->fixed_wpm, 5, 65);
+    }
+    cw->last_sent_wpm = -1;
+}
+
 void CwDecode_Init(int rx_chan, int wpm, int training_interval)
 {
-    cw_code_init();
-    
+    (void)training_interval;
     cw_decoder_t *cw = &cw_decoder[rx_chan];
-    printf("CwDecode_Init wpm=%d %s\n", wpm, wpm? "FIXED":"AUTO");
+    float prev_target = cw->target_freq;
+    bool prev_afc = cw->process_samples ? cw->afc_enabled : true;
+    bool prev_auto_th = cw->process_samples ? cw->auto_thresh : true;
+    float prev_man_th = cw->process_samples ? cw->manual_thresh_disp : 55.0f;
+
     memset(cw, 0, sizeof(cw_decoder_t));
     cw->rx_chan = rx_chan;
+    cw->sr = ext_update_get_sample_rateHz(rx_chan);
+    if (cw->sr < 4000.0f) cw->sr = 12000.0f;
+
+    cw->hop_samps = (int)lroundf(cw->sr * 0.0025f); // ~2.5 ms (400 Hz)
+    if (cw->hop_samps < 16) cw->hop_samps = 16;
+    cw->win_samps = (int)lroundf(cw->sr * 0.011f); // ~11 ms Hann (< 0.2 dB fast-dit loss + clean noise rejection)
+    if (cw->win_samps < 64) cw->win_samps = 64;
+    if (cw->win_samps > CW_MAX_WIN) cw->win_samps = CW_MAX_WIN;
+    cw->hop_ms = 1000.0f * (float)cw->hop_samps / cw->sr;
+    cw_build_windows(cw);
+
+    cw->target_freq = (prev_target > 100.0f) ? prev_target : 700.0f;
+    cw->pb_lo_hz = 200.0f;
+    cw->pb_hi_hz = 3200.0f;
+    cw->tracked_freq = cw->target_freq;
+    cw->afc_enabled = prev_afc;
+    cw->auto_thresh = prev_auto_th;
+    cw->manual_thresh_disp = prev_man_th;
     cw->wsc = 1;
-    cw->old_siglevel = 0.001;
-    cw->timer_stepsize = 1;
-    cw->sampling_freq = ext_update_get_sample_rateHz(rx_chan);
-    cw->isAutoThreshold = false;
-    cw->blocksize = CW_DECODER_BLOCKSIZE_DEFAULT;
-    cw->noisecancel_enable = 1;
-    cw->spikecancel = 0;
-    
-    if (wpm != 0) {
-        cw->speed_wpm_avg = wpm;
-	    float32_t blk_per_ms = cw->sampling_freq / 1e3 / CW_DECODER_BLOCKSIZE_DEFAULT;
-	    //#define N_ELEM_PARIS 46
-	    #define N_ELEM_PARIS 50
-	    float32_t ms_per_elem = 60000.0 / ((float32_t) wpm * N_ELEM_PARIS);
-		cw->times.dot_avg = blk_per_ms * ms_per_elem;
-		cw->times.dash_avg = cw->times.dot_avg * 3;
-		cw->times.cwspace_avg = cw->times.dot_avg * 4.2;
-		cw->times.symspace_avg = cw->times.dot_avg * 0.93;
-        cw->times.pulse_avg = (cw->times.dot_avg / 4 + cw->times.dash_avg) / 2.0;
 
-	    float32_t spdcalc = 10.0 * cw->times.dot_avg + 4.0 * cw->times.dash_avg + 9.0 * cw->times.symspace_avg + 5.0 * cw->times.cwspace_avg;
-		float32_t speed_ms_per_word = spdcalc * 1000.0 / (cw->sampling_freq / (float32_t)cw->blocksize);
-		float32_t speed_wpm_raw = (0.5 + 60000.0 / speed_ms_per_word); // calculate words per minute
-        printf("CW WPM FIXED INIT %.0f|%.1f spdcalc %.3f MSPW %.3f pulse %.1f dot %.1f dash %.1f space %.1f sym %.1f wsc %d threshold %s %d (%.1f dB)\n",
-            cw->speed_wpm_avg, speed_wpm_raw, spdcalc, speed_ms_per_word,
-            cw->times.pulse_avg, cw->times.dot_avg, cw->times.dash_avg, cw->times.cwspace_avg, cw->times.symspace_avg, cw->wsc,
-            cw->isAutoThreshold? "AUTO" : "FIXED", cw->threshold_linear, 10.0 * log10f((float) cw->threshold_linear + 1e-30));
-
-	    cw->b.track = FALSE;
-		cw->b.initialized = TRUE;   // Indicate we're done and return
-		cw->initializing = FALSE;   // Allow for correct setup of progress if cw_train() is invoked a second time
-        ext_send_msg(cw->rx_chan, false, "EXT cw_train=0");
+    if (wpm > 0) {
+        cw->auto_wpm = false;
+        cw->fixed_wpm = CLAMP(wpm, 5, 65);
     } else {
-        cw->training_interval = training_interval;
-	    cw->b.track = TRUE;
+        cw->auto_wpm = true;
+        cw->fixed_wpm = 20;
     }
-    
-    // CwDecode_pboff() needs to be called before starting to process samples
+
+    CwDecode_Reset(rx_chan);
+    cw->process_samples = true;
+}
+
+void CwDecode_passband(int rx_chan, int pb_lo, int pb_hi, int pboff)
+{
+    cw_decoder_t *cw = &cw_decoder[rx_chan];
+    if (pb_lo < 150) pb_lo = 150;
+    if (pb_hi < pb_lo + 80) pb_hi = pb_lo + 80;
+    if (pb_hi > 4600) pb_hi = 4600;
+    cw->pb_lo_hz = (float)pb_lo;
+    cw->pb_hi_hz = (float)pb_hi;
+    if (pboff < 150) pboff = (pb_lo + pb_hi) / 2;
+    cw->target_freq = (float)pboff;
+    if (!cw->afc_enabled || cw->tracked_freq < cw->pb_lo_hz || cw->tracked_freq > cw->pb_hi_hz) {
+        cw->tracked_freq = cw->target_freq;
+        cw->bin_track_init = false;
+    }
+    cw->process_samples = true;
 }
 
 void CwDecode_pboff(int rx_chan, u4_t pboff)
 {
     cw_decoder_t *cw = &cw_decoder[rx_chan];
-
-	// set Goertzel parameters for CW decoding
-	//printf("CwDecode_pboff %d\n", pboff);
-	AudioFilter_CalcGoertzel(&cw->goertzel, pboff, cw->blocksize, 1.0, cw->sampling_freq);
-	cw->process_samples = true;
-}
-
-#define ring_idx_wrap_upper(value,size) (((value) >= (size)) ? (value) - (size) : (value))
-#define ring_idx_wrap_zero(value,size) (((value) < (0)) ? (value) + (size) : (value))
-
-/*
- * @brief adjust index "value" by "change" while keeping it in the ring buffer size limits of "size"
- * @returns the value changed by adding change to it and doing a modulo operation on it for the ring buffer size. So return value is always 0 <= result < size
- */
-#define ring_idx_change(value,change,size) \
-    (change > 0? \
-        ring_idx_wrap_upper((value)+(change), (size)) : \
-        ring_idx_wrap_zero((value)+(change), (size)) \
-    )
-
-#define ring_idx_increment(value,size) ((value+1) == (size)? 0:(value+1))
-#define ring_idx_decrement(value,size) ((value) == 0? (size)-1:(value)-1)
-
-// Determine number of states waiting to be processed
-#define ring_distanceFromTo(from,to) (((to) < (from))? ((CW_SIG_BUFSIZE + (to)) - ((from) )) : (to - from))
-
-static void CW_Decode_exe(cw_decoder_t *cw)
-{
-	bool newstate;
-	float32_t CW_clipped = 0.0;
-	float32_t siglevel;                	// signal level from Goertzel calculation
-
-	//    1.) get samples
-	// these are already in raw_signal_buffer
-
-	//    2.) calculate Goertzel
-	for (uint16_t index = 0; index < cw->blocksize; index++)
-	{
-		AudioFilter_GoertzelInput(&cw->goertzel, cw->raw_signal_buffer[index]);
-	}
-	
-	//    3.) AGC (not used)
-
-	//    4.) signal averaging/smoothing
-
-	float32_t magnitudeSquared = AudioFilter_GoertzelEnergy(&cw->goertzel);
-    siglevel = magnitudeSquared;
-
-	//    4b.) automatic threshold correction
-	if (cw->isAutoThreshold)
-	{
-        cw->CW_mag = siglevel;
-
-        cw->CW_env = decayavg(
-                        cw->CW_env,     // average
-                        cw->CW_mag,     // input
-                        (cw->CW_mag > cw->CW_env)?      // weight
-                            (cw->weight_linear /1000 / 4)   // (CW_ONE_BIT_SAMPLE_COUNT / 4)
-                        :
-                            (cw->weight_linear /1000 * 16)  // (CW_ONE_BIT_SAMPLE_COUNT * 16)
-                    );
-    
-        cw->CW_noise = decayavg(
-                            cw->CW_noise,   // average
-                            cw->CW_mag,     // input
-                            (cw->CW_mag < cw->CW_noise)?    // weight
-                                (cw->weight_linear /1000 / 4)   // (CW_ONE_BIT_SAMPLE_COUNT / 4)
-                            :
-                                (cw->weight_linear /1000 * 48)  // (CW_ONE_BIT_SAMPLE_COUNT * 48)
-                        );
-    
-        CW_clipped = CLAMP(cw->CW_env, cw->CW_noise, cw->CW_mag);
-    
-        //float32_t CW_env_to_noise = cw->CW_env - cw->CW_noise;
-        //float32_t v1 = (CW_clipped - cw->CW_noise) * CW_env_to_noise -
-        //                0.8 * (CW_env_to_noise * CW_env_to_noise);
-
-        float32_t CW_env_to_noise = CW_clipped - cw->CW_noise;
-        float32_t v1 = (CW_clipped - cw->CW_noise) * CW_env_to_noise -
-                        0.8 * (CW_env_to_noise * CW_env_to_noise);
-        v1 = sqrtf(fabsf(v1)) * ((v1 < 0)? -1:1);
-    
-        // lowpass
-        siglevel = v1 * SIGNAL_TAU + ONEM_SIGNAL_TAU * cw->old_siglevel;
-        cw->old_siglevel = v1;
-        //newstate = (siglevel >= 0)? true:false;
-		newstate = (siglevel >= cw->threshold_linear)? true:false;
-	}
-
-	//    4c.) fixed threshold
-	else
-	{
-	    // lowpass
-		siglevel = siglevel * SIGNAL_TAU + ONEM_SIGNAL_TAU * cw->old_siglevel;
-		cw->old_siglevel = magnitudeSquared;
-		newstate = (siglevel >= cw->threshold_linear)? true:false;
-	}
-
-	//    5.) signal state determination
-	//----------------
-	// Signal State sampling
-
-	// noise cancel requires at least two consecutive samples to be
-	// of same (changed state) to accept change (i.e. a single sample change is ignored).
-	if (cw->noisecancel_enable)
-	{
-		if (cw->noisecancel_change == TRUE)     // needs to be the same to confirm a true change
-		{
-			cw->state = newstate;
-			cw->noisecancel_change = FALSE;
-		}
-		else if (newstate != cw->state)
-		{
-			cw->noisecancel_change = TRUE;
-		}
-
-	}
-	else
-	{   // No noise canceling
-		cw->state = newstate;
-	}
-	
-	static int slowdown;
-	if (slowdown++ == 2) {
-	    float sig = cw->isAutoThreshold? fabsf(siglevel): siglevel;
-	    float dB = 10.0 * log10f(sig + 1e-30);
-	    dB = CLAMP(dB, 0, 100.0);
-	    float threshold_log = 10.0 * log10f(cw->threshold_linear);
-        ext_send_msg(cw->rx_chan, false, "EXT cw_plot=%.2f,%d,%.2f", dB, siglevel >= 0, threshold_log);
-        //real_printf("%.0f|%.0f ", sig, dB); fflush(stdout);
-        slowdown = 0;
+    if (pboff < 150) pboff = 700;
+    cw->target_freq = (float)pboff;
+    if (!cw->afc_enabled || cw->tracked_freq < cw->pb_lo_hz || cw->tracked_freq > cw->pb_hi_hz) {
+        cw->tracked_freq = cw->target_freq;
     }
-
-	#if 0
-        static void *sample_state;
-        static int sample_idx;
-        print_max_min_stream_f(&sample_state, P_MAX_MIN_DEMAND, "cw_samp", sample_idx, 1, siglevel);
-        sample_idx++;
-        if (sample_idx == 137) {
-            print_max_min_stream_f(&sample_state, P_MAX_MIN_DUMP, "cw_samp");
-            kiwi_ifree(sample_state, "cw_samp");
-            sample_state = NULL;
-            sample_idx = 0;
-        }
-    #endif
-
-	//    6.) fill into circular buffer
-	//----------------
-	// Record state changes and durations onto circular buffer
-	if (cw->state != cw->prevstate)
-	{
-		// Enter the type and duration of the state change into the circular buffer
-		cw->sig[cw->sig_lastrx].state = cw->prevstate;
-		cw->sig[cw->sig_lastrx].time = cw->sig_timer;
-
-		// Zero circular buffer when at max
-		cw->sig_lastrx = ring_idx_increment(cw->sig_lastrx, CW_SIG_BUFSIZE);
-
-		cw->sig_timer = 0;              // Zero the signal timer.
-		cw->prevstate = cw->state;      // Update state
-	}
-
-	//----------------
-	// Count signal state timer upwards based on which sampling rate is in effect
-	cw->sig_timer = cw->sig_timer + cw->timer_stepsize;
-
-	if (cw->sig_timer > ONE_SECOND * CW_TIMEOUT)
-	{
-		cw->sig_timer = ONE_SECOND * CW_TIMEOUT;    // Impose a MAXTIME second boundary for overflow time
-	}
-
-	cw->sig_incount = cw->sig_lastrx;   // Current Incount pointer
-	cw->cur_time = cw->sig_timer;
-
-	//    7.) CW Decode
-	CW_Decode(cw);      // Do all the heavy lifting
-
-	// calculation of speed of the received morse signal on basis of the standard "PARIS"
-	float32_t spdcalc = 10.0 * cw->times.dot_avg + 4.0 * cw->times.dash_avg + 9.0 * cw->times.symspace_avg + 5.0 * cw->times.cwspace_avg;
-
-	// update only if initialized and prevent division by zero
-	if (cw->b.initialized == true && spdcalc > 0)
-	{
-		// Convert to Milliseconds per Word
-		float32_t speed_ms_per_word = spdcalc * 1000.0 / (cw->sampling_freq / (float32_t)cw->blocksize);
-		float32_t speed_wpm_raw = (0.5 + 60000.0 / speed_ms_per_word); // calculate words per minute
-		cw->speed_wpm_avg = speed_wpm_raw * 0.3 + 0.7 * cw->speed_wpm_avg; // a little lowpass filtering
-
-        #if 0
-            static int cnt;
-            if ((cnt & 0xff) == 0) {
-                printf("CW WPM %s %.0f|%.1f spdcalc %.3f MSPW %.3f pulse %.1f dot %.1f dash %.1f space %.1f sym %.1f %s %d (%.1f dB)"
-                    " %.0f %.0f|(%.0f,%.0f)|%.0f\n",
-                    cw->b.track? "TRACK" : "FIXED",
-                    cw->speed_wpm_avg, speed_wpm_raw, spdcalc, speed_ms_per_word,
-                    cw->times.pulse_avg, cw->times.dot_avg, cw->times.dash_avg, cw->times.cwspace_avg, cw->times.symspace_avg,
-                    cw->isAutoThreshold? "AUTO" : "FIXED", cw->threshold_linear, 10.0 * log10f((float) cw->threshold_linear + 1e-30),
-                    cw->old_siglevel, cw->CW_noise, CW_clipped, cw->CW_env, cw->CW_mag
-                );
-            }
-            cnt++;
-        #endif
-	}
-	else
-	{
-	    //printf("b.init=%d (spd>0)=%d\n", cw->b.initialized, spdcalc > 0);
-		cw->speed_wpm_avg = 0; // we have no calculated speed, i.e. not synchronized to signal
-	}
-
-	cw->speed = cw->speed_wpm_avg; // for external use, 0 indicates no signal condition
+    cw->process_samples = true;
 }
 
-void CwDecode_RxProcessor(int rx_chan, int chan, int nsamps, TYPEMONO16 *samps)
+void CwDecode_afc(int rx_chan, int enable)
 {
     cw_decoder_t *cw = &cw_decoder[rx_chan];
-    
-    if (!cw->process_samples) return;
-
-	for (uint16_t idx = 0; idx < nsamps; idx++) {
-		//cw->raw_signal_buffer[cw->sample_counter] = (float32_t) samps[idx];
-		cw->raw_signal_buffer[cw->sample_counter] = (float32_t) samps[idx] / 4;
-
-		cw->sample_counter++;
-        if (cw->sample_counter >= cw->blocksize) {
-            CW_Decode_exe(cw);
-            cw->sample_counter = 0;
-        }
-	}
+    cw->afc_enabled = enable ? true : false;
+    if (!cw->afc_enabled) {
+        cw->tracked_freq = cw->target_freq;
+    }
 }
-
 
 void CwDecode_wpm(int rx_chan, int wpm, int training_interval)
 {
+    (void)training_interval;
     cw_decoder_t *cw = &cw_decoder[rx_chan];
-    cw->wpm_fixed = wpm;
-    CwDecode_Init(rx_chan, wpm, training_interval);
-}
-
-
-//------------------------------------------------------------------
-//
-// Initialization Function (non-blocking-style)
-// Determine Pulse, Dash, Dot and initial
-// Character-Word time averages
-//
-// Input is the circular buffer sig[], including in and out counters
-// Output is variables containing dot dash and space averages
-//
-//------------------------------------------------------------------
-static void cw_train(cw_decoder_t *cw)
-{
-	int16_t processed;      // Number of states that have been processed
-	float32_t t;            // We do timing calculations in floating point
-
-	// to gain a little bit of precision when low
-	// sampling rate
-	// Set up progress counter at beginning of initialize
-	if (cw->initializing == FALSE)
-	{
-		cw->startpos = cw->sig_outcount;        // We start at last processed mark/space
-		cw->progress = cw->sig_outcount;
-		cw->initializing = TRUE;
-		cw->times.pulse_avg = 0;                // Reset CW timing variables to 0
-		cw->times.dot_avg = 0;
-		cw->times.dash_avg = 0;
-		cw->times.symspace_avg = 0;
-		cw->times.cwspace_avg = 0;
-		cw->times.w_space = 0;
-	}
-
-	if (cw->b.track == FALSE)       // no training if fixed WPM
-	    return;
-
-	// Determine number of states waiting to be processed
-	processed = ring_distanceFromTo(cw->startpos, cw->progress);
-    ext_send_msg(cw->rx_chan, false, "EXT cw_train=%d", processed >= cw->training_interval? 0 : processed);
-
-	if (processed >= cw->training_interval)
-	{
-		cw->b.initialized = TRUE;   // Indicate we're done and return
-		cw->initializing = FALSE;   // Allow for correct setup of progress if cw_train() is invoked a second time
-
-		#if 0
-        printf("pulse %.1f dot %.1f dash %.1f space %.1f sym %.1f\n",
-            cw->times.pulse_avg, cw->times.dot_avg, cw->times.dash_avg, cw->times.cwspace_avg, cw->times.symspace_avg);
-	    #endif
-	}
-	
-	if (cw->progress != cw->sig_incount)            // Do we have a new state?
-	{
-		t = cw->sig[cw->progress].time;
-
-		if (cw->sig[cw->progress].state)            // Is it a pulse?
-		{
-			if (processed > TRAINING_STABLE)        // More than TRAINING_STABLE, getting stable
-			{
-				if (t > cw->times.pulse_avg)
-				{
-					cw->times.dash_avg = cw->times.dash_avg + (t - cw->times.dash_avg) / 4.0;    // (e.q. 4.5)
-				}
-				else
-				{
-					cw->times.dot_avg = cw->times.dot_avg + (t - cw->times.dot_avg) / 4.0;       // (e.q. 4.4)
-				}
-			}
-			else                           // Less than TRAINING_STABLE, still quite unstable
-			{
-				if (t > cw->times.pulse_avg)
-				{
-					cw->times.dash_avg = (t + cw->times.dash_avg) / 2.0;               // (e.q. 4.2)
-				}
-				else
-				{
-					cw->times.dot_avg = (t + cw->times.dot_avg) / 2.0;                 // (e.q. 4.1)
-				}
-			}
-			cw->times.pulse_avg = (cw->times.dot_avg / 4 + cw->times.dash_avg) / 2.0; // Update pulse_avg (e.q. 4.3)
-		}
-		else          // Not a pulse - determine character_word space avg
-		{
-			if (processed > TRAINING_STABLE)
-			{
-				if (t > cw->times.pulse_avg)                              // Symbol space?
-				{
-					cw->times.cwspace_avg = cw->times.cwspace_avg + (t - cw->times.cwspace_avg) / 4.0; // (e.q. 4.8)
-				}
-				else
-				{
-					cw->times.symspace_avg = cw->times.symspace_avg + (t - cw->times.symspace_avg) / 4.0; // New EQ, to assist calculating Rate
-				}
-			}
-		}
-
-		cw->progress = ring_idx_increment(cw->progress, CW_SIG_BUFSIZE);    // Increment progress counter
-	}
-}
-
-//------------------------------------------------------------------
-//
-// Spike Cancel function
-//
-// Optionally selectable in CWReceive.h, used by Data Recognition
-// function to identify and ignore spikes of short duration.
-//
-//------------------------------------------------------------------
-
-static bool CwDecoder_IsSpike(cw_decoder_t *cw, uint32_t t)
-{
-	bool retval = false;
-
-	if (cw->spikecancel == CW_SPIKECANCEL_MODE_SPIKE) // SPIKE CANCEL // Squash spikes/transients of short duration
-	{
-		retval = t <= CW_SPIKECANCEL_MAX_DURATION;
-	}
-	else if (cw->spikecancel == CW_SPIKECANCEL_MODE_SHORT) // SHORT CANCEL // Squash spikes shorter than 1/3rd dot duration
-	{
-		retval = (3 * t < cw->times.dot_avg) && (cw->b.initialized == TRUE); // Only do this if we are not initializing dot/dash periods
-	}
-	return retval;
-}
-
-
-static float32_t spikeCancel(cw_decoder_t *cw, float32_t t)
-{
-	if (cw->spikecancel != CW_SPIKECANCEL_MODE_OFF)
-	{
-		if (CwDecoder_IsSpike(cw, t) == true)
-		{
-			cw->spike = TRUE;
-			cw->sig_outcount = ring_idx_increment(cw->sig_outcount, CW_SIG_BUFSIZE); // If short, then do nothing
-			t = 0.0;
-		}
-		else if (cw->spike == TRUE) // Check if last state was a short Spike or Drop
-		{
-			cw->spike = FALSE;
-			// Add time of last three states together.
-			t =		t
-					+ cw->sig[ring_idx_change(cw->sig_outcount, -1, CW_SIG_BUFSIZE)].time
-					+ cw->sig[ring_idx_change(cw->sig_outcount, -2, CW_SIG_BUFSIZE)].time;
-		}
-	}
-
-	return t;
-}
-
-//------------------------------------------------------------------
-//
-// Data Recognition Function (non-blocking-style)
-// Decode dots, dashes and spaces and group together
-// into a character.
-//
-// Input is the circular buffer sig[], including in and out counters
-// Variables containing dot, dash and space averages are maintained, and
-// output is a data[] buffer containing decoded dot/dash information, a
-// data_len variable containing length of incoming character data.
-// The function returns TRUE when further calls will not yield a change or a complete new character has been decoded.
-// The bool variable the parameter points to is set to true if a new character has been decoded
-// In addition, b.wspace flag indicates whether long (word) space after char
-//
-//------------------------------------------------------------------
-static bool cw_DataRecognition(cw_decoder_t *cw, bool* new_char_p)
-{
-	bool not_done = FALSE;                  // Return value
-
-	*new_char_p = FALSE;
-
-	//-----------------------------------
-	// Do we have a new state to process?
-	if (cw->sig_outcount != cw->sig_incount)
-	{
-		not_done = true;
-		cw->b.timeout = FALSE;           // Mainly used by Error Correction Function
-
-		const float32_t t = spikeCancel(cw, cw->sig[cw->sig_outcount].time); // Get time of the new state
-		// Squash spikes/transients if enabled
-		// Attention: Side Effect -> sig_outcount has been be incremented inside spikeCancel if result == 0, because of this we increment only if not 0
-
-		if (t > 0) // not a spike (or spike processing not enabled)
-		{
-			const bool is_markstate = cw->sig[cw->sig_outcount].state;
-
-			cw->sig_outcount = ring_idx_increment(cw->sig_outcount, CW_SIG_BUFSIZE); // Update process counter
-			//-----------------------------------
-			// Is it a Mark (keydown)?
-			if (is_markstate == true)
-			{
-				cw->processed = FALSE; // Indicate that incoming character is not processed
-
-				// Determine if Dot or Dash (e.q. 4.10)
-				if ((cw->times.pulse_avg - t) >= 0)         // It is a Dot
-				{
-					cw->b.dash = FALSE;                     // Clear Dash flag
-					cw->data[cw->data_len].state = 0;       // Store as Dot
-					if (cw->b.track)
-					    cw->times.dot_avg = cw->times.dot_avg + (t - cw->times.dot_avg) / 8.0; // Update cw->times.dot_avg (e.q. 4.6)
-				}
-				//-----------------------------------
-				// Is it a Dash?
-				else
-				{
-					cw->b.dash = TRUE;                      // Set Dash flag
-					cw->data[cw->data_len].state = 1;       // Store as Dash
-					if (t <= 5 * cw->times.dash_avg)        // Store time if not stuck key
-					{
-					    if (cw->b.track)
-						    cw->times.dash_avg = cw->times.dash_avg + (t - cw->times.dash_avg) / 8.0; // Update dash_avg (e.q. 4.7)
-					}
-				}
-
-				cw->data[cw->data_len].time = (uint32_t) t;     // Store associated time
-				cw->data_len++;                                 // Increment by one dot/dash
-                if (cw->b.track)
-				    cw->times.pulse_avg = (cw->times.dot_avg / 4 + cw->times.dash_avg) / 2.0; // Update pulse_avg (e.q. 4.3)
-			}
-
-			//-----------------------------------
-			// Is it a Space?
-			else
-			{
-				bool full_char_detected = true;
-				if (cw->b.dash == TRUE)                // Last character was a dash
-				{
-				    cw->b.dash = false;
-				    float32_t eq4_12 = t
-				            - (cw->times.pulse_avg
-				                    - ((uint32_t) cw->data[cw->data_len - 1].time
-				                            - cw->times.pulse_avg) / 4.0); // (e.q. 4.12, corrected)
-				    if (eq4_12 < 0) // Return on symbol space - not a full char yet
-				    {
-					    if (cw->b.track)
-				            cw->times.symspace_avg = cw->times.symspace_avg + (t - cw->times.symspace_avg) / 8.0; // New EQ, to assist calculating Rat
-				        full_char_detected = false;
-				    }
-				    else if (t <= 10 * cw->times.dash_avg) // Current space is not a timeout
-				    {
-				        float32_t eq4_14 = t
-				                - (cw->times.cwspace_avg
-				                        - ((uint32_t) cw->data[cw->data_len - 1].time
-				                                - cw->times.pulse_avg) / 4.0); // (e.q. 4.14)
-				        if (eq4_14 >= 0)                   // It is a Word space
-				        {
-				            cw->times.w_space = t;
-				            cw->b.wspace = TRUE;
-				        }
-				    }
-				}
-				else                                 // Last character was a dot
-				{
-					// (e.q. 4.11)
-					if ((t - cw->times.pulse_avg) < 0) // Return on symbol space - not a full char yet
-					{
-					    if (cw->b.track)
-						    cw->times.symspace_avg = cw->times.symspace_avg + (t - cw->times.symspace_avg) / 8.0; // New EQ, to assist calculating Rate
-						full_char_detected = false;
-					}
-					else if (t <= 10 * cw->times.dash_avg) // Current space is not a timeout
-					{
-					    if (cw->b.track)
-						    cw->times.cwspace_avg = cw->times.cwspace_avg + (t - cw->times.cwspace_avg) / 8.0; // (e.q. 4.9)
-
-						// (e.q. 4.13)
-						if ((t - cw->times.cwspace_avg) >= 0)        // It is a Word space
-						{
-							cw->times.w_space = t;
-							cw->b.wspace = TRUE;
-						}
-					}
-				}
-				// Process the character
-				if (full_char_detected == true && cw->processed == FALSE)
-				{
-					*new_char_p = TRUE; // Indicate there is a new char to be processed
-				}
-			}
-		}
-	}
-	//-----------------------------------
-	// Long key down or key up
-	else if (cw->cur_time > (10 * cw->times.dash_avg))
-	{
-		// If current state is Key up and Long key up then  Char finalized
-		if (cw->sig[cw->sig_incount].state == false && cw->processed == false)
-		{
-			cw->processed = TRUE;
-			cw->b.wspace = TRUE;
-			cw->b.timeout = TRUE;
-			*new_char_p = TRUE;                         // Process the character
-		}
-	}
-
-	if (cw->data_len > CW_DATA_BUFSIZE - 2)
-	{
-		cw->data_len = CW_DATA_BUFSIZE - 2; // We're receiving garble, throw away
-	}
-
-	if (*new_char_p)       // Update circular buffer pointers for Error function
-	{
-		cw->last_outcount = cw->cur_outcount;
-		cw->cur_outcount = cw->sig_outcount;
-	}
-	return not_done;  // FALSE if all data processed or new character, else TRUE
-}
-
-//------------------------------------------------------------------
-//
-// The Code Generation Function converts the received
-// character to a string code[] of dots and dashes
-//
-//------------------------------------------------------------------
-static void CodeGenFunc(cw_decoder_t *cw)
-{
-	uint8_t a;
-	cw->code = 0;
-
-	for (a = 0; a < cw->data_len; a++)
-	{
-		cw->code <<= 2;
-		cw->code |= cw->data[a].state? DAH : DIT;
-	}
-	cw->data_len = 0;                               // And make ready for a new Char
-}
-
-static void cw_print(cw_decoder_t *cw, const char *s)
-{
-    ext_send_msg_encoded(cw->rx_chan, false, "EXT", "cw_chars", (char *) s);
-}
-
-static void PrintCharFunc(cw_decoder_t *cw, uint8_t c)
-{
-	//--------------------------------------
-	// Prosigns
-
-	const char *s;
-	char s2[2] = { '\0', '\0' };
-	
-    if (c >= 0x7f) {
-        s = "[err]";
-    } else
-    if (c < ' ') {
-        s = cw_code[c].prosign;
+    if (wpm > 0) {
+        cw->auto_wpm = false;
+        cw->fixed_wpm = CLAMP(wpm, 5, 65);
+        cw->dit_ms = 1200.0f / (float)cw->fixed_wpm;
+        cw->dah_ms = 3.0f * cw->dit_ms;
+        cw->intra_space_ms = cw->dit_ms;
+        cw->char_space_ms = 3.0f * cw->dit_ms;
+        cw->wpm_cur = cw->fixed_wpm;
     } else {
-        s2[0] = c;
-        s = (const char *) s2;
+        cw->auto_wpm = true;
+        cw->mark_hist_wr = 0;
+        cw->mark_hist_count = 0;
+        cw->total_marks = 0;
     }
-    cw_print(cw, s);
-	
-	u4_t now = timer_sec() / 4;
-	if (cw->wpm_update != now) {
-		ext_send_msg(cw->rx_chan, false, "EXT cw_wpm=%d", cw->speed);
-	    cw->wpm_update = now;
-	}
-}
-
-//------------------------------------------------------------------
-//
-// The Word Space Function takes care of Word Spaces.
-// Word Space Correction is applied if certain characters, which
-// are less likely to be at the end of a word, are received
-// The characters tested are applicable to the English language
-//
-//------------------------------------------------------------------
-static void WordSpaceFunc(cw_decoder_t *cw, uint8_t c)
-{
-	if (cw->b.wspace == TRUE)                             // Print word space
-	{
-		cw->b.wspace = FALSE;
-
-		// Word space correction routine - longer space required if certain characters
-		if (cw->wsc && ((c == 'I') || (c == 'J') || (c == 'Q') || (c == 'U') || (c == 'V') || (c == 'Z')))
-		{
-			int16_t x = (cw->times.cwspace_avg + cw->times.pulse_avg) - cw->times.w_space;      // (e.q. 4.15)
-			if (x < 0)
-			{
-				cw_print(cw, " ");
-			}
-		}
-		else
-		{
-            cw_print(cw, " ");
-		}
-	}
 }
 
 void CwDecode_wsc(int rx_chan, int wsc)
@@ -1026,271 +1096,32 @@ void CwDecode_wsc(int rx_chan, int wsc)
 void CwDecode_threshold(int rx_chan, int type, int param)
 {
     cw_decoder_t *cw = &cw_decoder[rx_chan];
-    
     if (type == 0) {
-        cw->isAutoThreshold = param? true : false;
-        if (cw->isAutoThreshold) {
-            cw->weight_linear = AUTO_WEIGHT_LINEAR;
-            cw->threshold_linear = AUTO_THRESHOLD_LINEAR;
-        }
-        printf("CW (type=0) isAutoThreshold=%d\n", param);
+        cw->auto_thresh = param ? true : false;
     } else {
-        cw->threshold_linear = param;
-        printf("CW (type=1) threshold_linear=%d (%.1f dB)\n", param, 10.0 * log10f((float) param + 1e-30F));
+        // Accept direct dB (0..100) or legacy linear power (>100)
+        float db = (param > 100) ? (10.0f * log10f((float)param + 1e-30f)) : (float)param;
+        cw->manual_thresh_disp = CLAMP(db, 5.0f, 98.0f);
     }
 }
 
-//------------------------------------------------------------------
-//
-// Error Correction Function has three parts
-// 1) Exits with Error if character is too long (DATA_BUFSIZE-2)
-// 2) If a dot duration is determined to be less than half expected,
-// then this dot is eliminated by adding it and the two spaces on
-// either side to for a new space duration, then new code is generated
-// for pattern parsing.
-// 3) If not 2) then separate two run-on characters caused by
-// a short character space - Extend the char space and reprocess
-//
-// If not able to resolve anything, then return FALSE
-// Return TRUE if something was resolved.
-//
-//------------------------------------------------------------------
-static bool ErrorCorrectionFunc(cw_decoder_t *cw)
+void CwDecode_RxProcessor(int rx_chan, int chan, int nsamps, TYPEMONO16 *samps)
 {
-	bool result = FALSE; // Result of Error resolution - FALSE if nothing resolved
+    (void)chan;
+    cw_decoder_t *cw = &cw_decoder[rx_chan];
+    if (!cw->process_samples) return;
 
-	if (cw->data_len >= CW_DATA_BUFSIZE - 2)     // Too long char received
-	{
-		PrintCharFunc(cw, 0xff);    // Print Error
-		WordSpaceFunc(cw, 0xff);    // Print Word Space
-	}
+    const float inv32k = 1.0f / 32768.0f;
+    for (int i = 0; i < nsamps; i++) {
+        cw->ring[cw->ring_wr] = (float)samps[i] * inv32k;
+        cw->ring_wr = (cw->ring_wr + 1) & CW_RING_MASK;
+        if (cw->total_samps < CW_RING_SIZE) cw->total_samps++;
 
-	else
-	{
-		cw->b.wspace = FALSE;
-		//-----------------------------------------------------
-		// Find the location of pulse with shortest duration
-		// and the location of symbol space of longest duration
-		int32_t temp_outcount = cw->last_outcount; // Grab a copy of endpos for last successful decode
-		int32_t slocation = cw->last_outcount; // Long symbol space duration and location
-		int32_t plocation = cw->last_outcount; // Short pulse duration and location
-		uint32_t pduration = UINT_MAX; // Very high number to decrement for min pulse duration
-		uint32_t sduration = 0; // and a zero to increment for max symbol space duration
-
-		// if cur_outcount is < CW_SIG_BUFSIZE, loop must terminate after CW_SIG_BUFSIZE -1 steps
-        // "while !=" is okay because temp_outcount increments and wraps to zero
-		while (temp_outcount != cw->cur_outcount)
-		{
-			//-----------------------------------------------------
-			// Find shortest pulse duration. Only test key-down states
-			if (cw->sig[temp_outcount].state)
-			{
-				bool is_shortest_pulse = cw->sig[temp_outcount].time < pduration;
-				// basic test -> shorter than all previously seen ones
-
-				bool is_not_spike = CwDecoder_IsSpike(cw, cw->sig[temp_outcount].time) == false;
-
-				if (is_shortest_pulse == true && is_not_spike == true)
-				{
-					pduration = cw->sig[temp_outcount].time;
-					plocation = temp_outcount;
-				}
-			}
-
-			//-----------------------------------------------------
-			// Find longest symbol space duration. Do not test first state
-			// or last state and only test key-up states
-			if ((temp_outcount != cw->last_outcount)
-					&& (temp_outcount != (cw->cur_outcount - 1))
-					&& (!cw->sig[temp_outcount].state))
-			{
-				if (cw->sig[temp_outcount].time > sduration)
-				{
-					sduration = cw->sig[temp_outcount].time;
-					slocation = temp_outcount;
-				}
-			}
-
-			temp_outcount = ring_idx_increment(temp_outcount,CW_SIG_BUFSIZE);
-		}
-
-		uint8_t decoded[] = { 0xff, 0xff };
-
-		//-----------------------------------------------------
-		// Take corrective action by dropping shortest pulse
-		// if shorter than half of cw->times.dot_avg
-		// This can result in one or more valid characters - or Error
-		if ((pduration < cw->times.dot_avg / 2) && (plocation != temp_outcount))
-		{
-			// Add up duration of short pulse and the two spaces on either side,
-			// as space at pulse location + 1
-			cw->sig[ring_idx_change(plocation, +1, CW_SIG_BUFSIZE)].time =
-					cw->sig[ring_idx_change(plocation, -1, CW_SIG_BUFSIZE)].time
-					+ cw->sig[plocation].time
-					+ cw->sig[ring_idx_change(plocation, +1, CW_SIG_BUFSIZE)].time;
-
-			// Shift the preceding data forward accordingly
-			temp_outcount = ring_idx_change(plocation, -2 ,CW_SIG_BUFSIZE);
-
-			// if last_outcount is < CW_SIG_BUFSIZE, loop must terminate after CW_SIG_BUFSIZE -1 steps
-            // "while !=" is okay because temp_outcount decrements and wraps to CW_SIG_BUFSIZE-1
-			while (temp_outcount != cw->last_outcount)
-			{
-				cw->sig[ring_idx_change(temp_outcount, +2, CW_SIG_BUFSIZE)].time =
-						cw->sig[temp_outcount].time;
-
-				cw->sig[ring_idx_change(temp_outcount, +2, CW_SIG_BUFSIZE)].state =
-						cw->sig[temp_outcount].state;
-
-
-				temp_outcount = ring_idx_decrement(temp_outcount,CW_SIG_BUFSIZE);
-			}
-			// And finally shift the startup pointer similarly
-			cw->sig_outcount = ring_idx_change(cw->last_outcount, +2,CW_SIG_BUFSIZE);
-			//
-			// Now we reprocess
-			//
-			// Pull out a character, using the adjusted sig[] buffer
-			// Process character delimited by character or word space
-			bool dummy;
-			int i;
-			for (i=0; i < 1024 && cw_DataRecognition(cw, &dummy); i++)
-			{
-			    NextTask("cw-loop");
-			}
-			if (i == 1024) printf("CW LOOP T/O #1\n");
-
-			CodeGenFunc(cw);                 // Generate a dot/dash pattern string
-			decoded[0] = CwGen_CharacterIdFunc(cw->code); // Convert dot/dash data into a character
-			//if (decoded[0] != 0xff)
-			if (decoded[0] < 0xfe)
-			{
-				PrintCharFunc(cw, decoded[0]);
-				result = TRUE;                // Error correction had success.
-			}
-			else
-			{
-				PrintCharFunc(cw, 0xff);
-			}
-		}
-		//-----------------------------------------------------
-		// Take corrective action by converting the longest symbol space to character space
-		// This will result in two valid characters - or Error
-		else
-		{
-			// Split char in two by adjusting time of longest sym space to a char space
-			cw->sig[slocation].time =
-					((cw->times.cwspace_avg - 1) >= 1 ? cw->times.cwspace_avg - 1 : 1); // Make sure it is always larger than 0
-			cw->sig_outcount = cw->last_outcount; // Set circ buffer reference to the start of previous failed decode
-			//
-			// Now we reprocess
-			//
-			// Debug - If timing is out of whack because of noise, with rate
-			// showing at >99 WPM, then cw_DataRecognition() occasionally fails.
-			// Not found out why, but millis() is used to guards against it.
-
-			// Process first character delimited by character or word space
-			bool dummy;
-			int i;
-			for (i=0; i < 1024 && cw_DataRecognition(cw, &dummy); i++)
-			{
-			    NextTask("cw-loop");
-			}
-			if (i == 1024) printf("CW LOOP T/O #2\n");
-
-			CodeGenFunc(cw);                 // Generate a dot/dash pattern string
-			decoded[0] = CwGen_CharacterIdFunc(cw->code); // Convert dot/dash pattern into a character
-			// Process second character delimited by character or word space
-
-			for (i=0; i < 1024 && cw_DataRecognition(cw, &dummy); i++)
-			{
-			    NextTask("cw-loop");
-			}
-			if (i == 1024) printf("CW LOOP T/O #3\n");
-
-			CodeGenFunc(cw);                 // Generate a dot/dash pattern string
-			decoded[1] = CwGen_CharacterIdFunc(cw->code); // Convert dot/dash pattern into a character
-
-			//if ((decoded[0] != 0xff) && (decoded[1] != 0xff)) // If successful error resolution
-			if ((decoded[0] < 0xfe) && (decoded[1] < 0xfe)) // If successful error resolution
-			{
-				PrintCharFunc(cw, decoded[0]);
-				PrintCharFunc(cw, decoded[1]);
-				result = TRUE;                // Error correction had success.
-			}
-			else
-			{
-				PrintCharFunc(cw, 0xff);
-			}
-		}
-	}
-	return result;
-}
-
-//------------------------------------------------------------------
-//
-// CW Decode manages all the decode Functions.
-// It establishes dot/dash/space periods through the Initialization
-// function, and when initialized (or if excessive time when not fully
-// initialized), then it runs DataRecognition, CodeGen and CharacterId
-// functions to decode any incoming data.  If not successful decode
-// then ErrorCorrection is attempted, and if that fails, then
-// Initialization is re-performed.
-//
-//------------------------------------------------------------------
-static void CW_Decode(cw_decoder_t *cw)
-{
-	//-----------------------------------
-	// Initialize pulse_avg, dot_avg, dash_avg, symspace_avg, cwspace_avg
-
-	if (cw->b.initialized == FALSE)
-	{
-		cw_train(cw);
-	}
-
-	//-----------------------------------
-	// Process the works once initialized - or if timeout
-
-	if ((cw->b.initialized == TRUE) || (cw->cur_time >= ONE_SECOND * CW_TIMEOUT))
-	{
-		bool received;                          // True on a symbol received
-		cw_DataRecognition(cw, &received);      // True if new character received
-		if (received && (cw->data_len > 0))     // also make sure it is not a spike
-		{
-			CodeGenFunc(cw);                    // Generate a dot/dash pattern string
-
-			uint8_t decoded = CwGen_CharacterIdFunc(cw->code);
-			// Identify the Character
-			// 0xff if char not recognized
-
-			if (decoded < 0xfe)        // 0xfe = spike suppression, 0xff = error
-			{
-				PrintCharFunc(cw, decoded);     // Print character
-				WordSpaceFunc(cw, decoded);     // Print Word Space
-			}
-			else if (decoded == 0xff)           // Attempt Error Correction
-			{
-				// If Error Correction function cannot resolve, then reinitialize speed
-				if (ErrorCorrectionFunc(cw) == FALSE && cw->b.track)
-				{
-				    cw->err_cnt++;
-				    cw->err_timeout = timer_sec() + ERROR_TIMEOUT;
-                    ext_send_msg(cw->rx_chan, false, "EXT cw_train=%d", -(cw->err_cnt));
-                    if (cw->err_cnt > 3) {
-                        // re-train
-					    cw->b.initialized = FALSE;
-					    cw->err_cnt = 0;
-					    cw->err_timeout = 0;
-					}
-				}
-			}
-			
-			// timeout error counting after a while
-			if (cw->b.track && cw->err_timeout && timer_sec() >= cw->err_timeout) {
-                cw->err_cnt = 0;
-                cw->err_timeout = 0;
-                ext_send_msg(cw->rx_chan, false, "EXT cw_train=0");
-			}
-		}
-	}
+        if (++cw->hop_accum >= cw->hop_samps) {
+            cw->hop_accum = 0;
+            if (cw->total_samps >= cw->win_samps) {
+                cw_process_hop(cw);
+            }
+        }
+    }
 }

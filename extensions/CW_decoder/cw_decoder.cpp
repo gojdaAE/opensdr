@@ -160,9 +160,18 @@ bool cw_decoder_msgs(char *msg, int rx_chan)
 	}
 	
 	if (sscanf(msg, "SET cw_train=%d", &training_interval) == 1) {
-		printf("CW rx%d train %d\n", rx_chan, training_interval);
-		CwDecode_Init(rx_chan, 0, training_interval);
-		//e->test = false;
+		CwDecode_Reset(rx_chan);
+		return true;
+	}
+
+	if (strcmp(msg, "SET cw_reset") == 0) {
+		CwDecode_Reset(rx_chan);
+		return true;
+	}
+
+	int afc;
+	if (sscanf(msg, "SET cw_afc=%d", &afc) == 1) {
+		CwDecode_afc(rx_chan, afc);
 		return true;
 	}
 	
@@ -175,6 +184,12 @@ bool cw_decoder_msgs(char *msg, int rx_chan)
 		return true;
 	}
 	
+	int pb_lo, pb_hi, pb_off;
+	if (sscanf(msg, "SET cw_pb=%d,%d,%d", &pb_lo, &pb_hi, &pb_off) == 3) {
+		CwDecode_passband(rx_chan, pb_lo, pb_hi, pb_off);
+		return true;
+	}
+
 	u4_t pboff;
 	if (sscanf(msg, "SET cw_pboff=%d", &pboff) == 1) {
 		//printf("CW rx%d pboff %d\n", rx_chan, pboff);

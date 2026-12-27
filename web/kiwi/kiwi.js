@@ -679,18 +679,17 @@ function time_display(display_time)
 
 	var noLatLon = (server_time_local == '' || server_time_tzname == 'null');
 	w3_innerHTML('id-time-display-UTC', server_time_utc? server_time_utc : '?');
-	w3_innerHTML('id-time-display-local', noLatLon? '?' : server_time_local);
-	w3_innerHTML('id-time-display-tzname', noLatLon? 'Lat/lon needed for local time' : server_tz);
+	w3_innerHTML('id-time-display-local', noLatLon? '' : server_time_local);
+	w3_innerHTML('id-time-display-tzname', noLatLon? '' : server_tz);
+	var locRow = w3_el('id-time-display-local-row');
+	if (locRow) locRow.style.display = noLatLon? 'none' : '';
 
-	w3_opacity('id-time-display-logo-inner', display_time? 0:1);
-	w3_opacity('id-time-display-inner', display_time? 1:0);
+	w3_opacity('id-time-display-inner', 1);
 }
 
 function time_display_periodic()
 {
-	time_display(time_display_current);
-	time_display_current ^= 1;
-	setTimeout(function() { time_display_periodic(); }, time_display_current? 50000:10000);
+	time_display(1);
 }
 
 var time_display_started = false;
@@ -717,19 +716,15 @@ function time_display_setup(ext_name_or_id)
                w3_div('id-time-display-UTC'),
                w3_div('cl-time-display-text-suffix', 'UTC')
             ),
-            w3_inline('',
+            w3_inline('id-time-display-local-row',
                w3_div('id-time-display-local'),
                w3_div('cl-time-display-text-suffix', 'Local')
             ),
             w3_div('id-time-display-tzname')
 			)
-		) +
-		w3_div('id-time-display-logo-inner',
-			w3_div('id-time-display-logo-text', 'Powered by'),
-			'<a href="https://github.com/ha7ilm/openwebrx" target="_blank"><img id="id-time-display-logo" src="gfx/openwebrx-top-logo.png" /></a>'
 		);
 
-	time_display(time_display_current);
+	time_display(1);
 }
 
 function time_display_height()

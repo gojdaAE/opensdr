@@ -59,6 +59,8 @@ kstr_t* cpu_stats_buf;
 volatile float audio_kbps[MAX_RX_CHANS + 1], waterfall_kbps[MAX_RX_CHANS + 1], waterfall_fps[MAX_RX_CHANS + 1], http_kbps;
 volatile u4_t audio_bytes[MAX_RX_CHANS + 1], waterfall_bytes[MAX_RX_CHANS + 1], waterfall_frames[MAX_RX_CHANS + 1], http_bytes;
 int debug_v;
+float p_f[8];
+int p_i[8];
 
 static dx_t *dx_list_first, *dx_list_last;
 

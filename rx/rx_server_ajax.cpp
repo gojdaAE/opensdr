@@ -473,6 +473,15 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
         break;
     }
 
+#ifdef NATIVE_HARNESS
+    case AJAX_SNR_LOG: {
+        bool want_csv = (mc->query_string != NULL && strstr(mc->query_string, "csv") != NULL);
+        sb = want_csv ? fpga_snr_log_alloc_csv() : fpga_snr_log_alloc_json();
+        if (!sb) sb = strdup(want_csv ? "timestamp_utc,epoch_sec,snr_db,sig_db,noise_db\n" : "{\"points\":[]}");
+        break;
+    }
+#endif
+
     // SECURITY:
     //	Delivery restricted to the local network.
     //	Returns JSON

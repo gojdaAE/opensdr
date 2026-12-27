@@ -1,11 +1,15 @@
 /* FT8.css */
 
-.cl-ft8-text
-{
-	width: 100px;
-	margin-top: 5px;
-	margin-left: 5px;
-	text-align: center;
-	color: var(--ui-text);
-	background-color: var(--ui-surface-2);
+.cl-ft8-text {
+   width: 108px;
+   margin-top: 4px;
+   margin-left: 5px;
+   padding: 2px 6px;
+   text-align: center;
+   font-family: var(--ui-mono, ui-monospace, Consolas, monospace);
+   font-size: 12px;
+   border: 1px solid var(--ui-border, #303b49);
+   border-radius: var(--ui-radius-sm, 6px);
+   color: var(--ui-text, #f4f7fa);
+   background-color: var(--ui-surface-2, #1d2530);
 }

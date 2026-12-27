@@ -39,9 +39,10 @@ function iq_display_clear()
 	var c = iq_display_canvas.ctx;
 	
 	if (iq.draw == iq.cmd_e.IQ_POINTS) {
-      c.fillStyle = 'mediumBlue';
+      var isMod = document.documentElement && document.documentElement.classList.contains('ui-modern');
+      c.fillStyle = isMod ? '#0b1016' : 'mediumBlue';
       c.fillRect(0, 0, 256, 256);
-      c.fillStyle = 'white';
+      c.fillStyle = isMod ? 'rgba(148,163,184,0.38)' : 'white';
       c.fillRect(0, 128, 256, 1);
       c.fillRect(128, 0, 1, 256);
    }
@@ -224,12 +225,12 @@ var iq_display_canvas;
 function iq_display_controls_setup()
 {
    var scope_html =
-      w3_div('id-iq_display-scope|left:150px; width:1024px; height:200px; background-color:mediumBlue; position:relative;', 
+      w3_div('id-iq_display-scope|left:150px; width:1024px; height:200px; background-color:var(--ui-bg-raised, #0b1016); position:relative;', 
    		'<canvas id="id-iq_display-scope-canvas" width="1024" height="200" style="position:absolute"></canvas>'
       );
 
    var data_html =
-      w3_div('id-iq_display-data|left:0px; width:256px; height:256px; background-color:mediumBlue; overflow:hidden; position:relative;',
+      w3_div('id-iq_display-data|left:0px; width:256px; height:256px; background-color:var(--ui-bg-raised, #0b1016); overflow:hidden; position:relative;',
    		'<canvas id="id-iq_display-canvas" width="256" height="256" style="position:absolute"></canvas>'
       );
 

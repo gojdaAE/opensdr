@@ -186,6 +186,7 @@ struct WfPyramidLevel {
     std::atomic<uint64_t> last_used_ns{0};
     std::atomic<int> req_n_fft{0};
     std::atomic<int> active_n_fft{0};
+    std::atomic<int> ddc_n_fft{0};
 };
 
 struct WfPyramid {
@@ -199,8 +200,36 @@ struct WfPyramid {
     std::atomic<uint32_t> stat_active_mask{0};
 };
 
+struct SnrPoint {
+    int64_t ts = 0;
+    float snr_db = 0.0f;
+    float sig_db = -120.0f;
+    float noise_db = -120.0f;
+};
+
+struct SnrLoggerState {
+    std::mutex mtx;
+    std::atomic<bool> enabled{false};
+    std::atomic<double> freq_khz{4625.0};
+    std::atomic<int> bw_hz{3000};
+    std::atomic<int> interval_sec{60};
+    std::atomic<int> keep_days{7};
+    std::atomic<bool> force_sample{false};
+    std::atomic<bool> reset_accum{false};
+    std::string label = "UVB-76";
+
+    std::atomic<bool> in_band{false};
+    std::atomic<float> cur_snr_db{0.0f};
+    std::atomic<float> cur_sig_db{-120.0f};
+    std::atomic<float> cur_noise_db{-120.0f};
+
+    std::vector<SnrPoint> points;
+    int64_t last_compact_ts = 0;
+};
+
 struct SoftFpga {
     SoftConfig cfg;
+    SnrLoggerState snr_log;
     std::atomic<bool> initialized{false};
     std::atomic<bool> running{false};
     std::atomic<bool> rx_started{false};
@@ -527,6 +556,7 @@ struct DdcPlans {
     void init(double sr_in_hz, double sr_out_hz, bool real_input = false)
     {
         destroy();
+        if (sr_in_hz < sr_out_hz) sr_in_hz = sr_out_hz;
         sr_in = sr_in_hz;
         sr_out = sr_out_hz;
         is_real = real_input;
@@ -550,8 +580,9 @@ struct DdcPlans {
             h_out = sr_o / hop_hz;
         } else {
             h_out = 120;
-            h_in = std::max(120, static_cast<int>(std::llround(h_out * sr_in_hz / sr_out_hz)));
+            h_in = std::max(h_out, static_cast<int>(std::llround(h_out * sr_in_hz / sr_out_hz)));
         }
+        if (h_in < h_out) h_in = h_out;
         n_in = 2 * h_in;
         n_out = 2 * h_out;
 
@@ -702,7 +733,12 @@ void dsp_worker_loop()
             g_fpga.active_sr.store(cur_sr);
             g_fpga.active_cf.store(cur_cf);
             ddc.init(cur_sr, static_cast<double>(snd_rate), cur_is_real);
-            g_fpga.wf_pyr.levels[0].active_n_fft.store(ddc.n_in, std::memory_order_relaxed);
+            g_fpga.wf_pyr.levels[0].ddc_n_fft.store((ddc.n_in >= 1024) ? ddc.n_in : 0, std::memory_order_relaxed);
+            for (int lv_i = 0; lv_i < kWfPyrLevels; lv_i++) {
+                std::lock_guard<std::mutex> lk(g_fpga.wf_pyr.levels[lv_i].pub_mtx);
+                g_fpga.wf_pyr.levels[lv_i].published.reset();
+            }
+            g_fpga.wf_pyr.wake_cv.notify_all();
             if (cur_is_real) {
                 if (g_fpga.real_ring.empty()) g_fpga.real_ring.assign(kRealRingSize, 0.0f);
                 real_overlap.assign(ddc.h_in, 0.0f);
@@ -897,10 +933,14 @@ void dsp_worker_loop()
         }
 
         // Publish zero-FFT Blackman-Harris spectrum into wf_pyr slot 0 (covers z0..z6 with 0 extra FFTs!)
+        // Uses its own thread-private dsp_lv0_pool[3] so it NEVER races with wf_pyr_thread's lv0.pool!
         {
+            static std::shared_ptr<WfPyramidFrame> dsp_lv0_pool[3];
+            static int dsp_lv0_pool_idx = 0;
             auto& lv0 = g_fpga.wf_pyr.levels[0];
             const uint64_t lv0_used = lv0.last_used_ns.load(std::memory_order_relaxed);
-            if (g_fpga.cfg.wf_pyramid && lv0_used != 0 && (dsp_t0 - lv0_used) <= 1500000000ULL) {
+            const int lv0_req = lv0.req_n_fft.load(std::memory_order_relaxed);
+            if (g_fpga.cfg.wf_pyramid && n_in >= 1024 && lv0_req == n_in && lv0_used != 0 && (dsp_t0 - lv0_used) <= 1500000000ULL) {
                 static uint64_t lv0_last_pub_ns = 0;
                 int fps0 = g_fpga.wf_pyr.max_req_fps.load(std::memory_order_relaxed);
                 if (fps0 < 10) fps0 = 10;
@@ -912,11 +952,11 @@ void dsp_worker_loop()
                     const int n_bins0 = cur_is_real ? (N0 >> 1) : N0;
                     std::shared_ptr<WfPyramidFrame> f0;
                     for (int tries = 0; tries < 3; tries++) {
-                        int idx = (lv0.pool_idx + tries) % 3;
-                        if (lv0.pool[idx] && lv0.pool[idx].use_count() == 1
-                            && lv0.pool[idx]->n_bins == n_bins0) {
-                            f0 = lv0.pool[idx];
-                            lv0.pool_idx = (idx + 1) % 3;
+                        int idx = (dsp_lv0_pool_idx + tries) % 3;
+                        if (dsp_lv0_pool[idx] && dsp_lv0_pool[idx].use_count() == 1
+                            && dsp_lv0_pool[idx]->n_bins == n_bins0) {
+                            f0 = dsp_lv0_pool[idx];
+                            dsp_lv0_pool_idx = (idx + 1) % 3;
                             break;
                         }
                     }
@@ -925,8 +965,8 @@ void dsp_worker_loop()
                         f0->pwr.resize(n_bins0);
                         f0->mip16_max.resize(n_bins0 >> 4);
                         f0->mip16_avg.resize(n_bins0 >> 4);
-                        lv0.pool[lv0.pool_idx] = f0;
-                        lv0.pool_idx = (lv0.pool_idx + 1) % 3;
+                        dsp_lv0_pool[dsp_lv0_pool_idx] = f0;
+                        dsp_lv0_pool_idx = (dsp_lv0_pool_idx + 1) % 3;
                     }
                     // 7-tap frequency-domain Blackman-Harris convolution on rectangular FFT spec_buf
                     // Mathematically identical to time-domain -92 dB BH window!
@@ -1022,12 +1062,203 @@ void dsp_worker_loop()
                            ? g_fpga.real_write_pos.load(std::memory_order_relaxed)
                            : g_fpga.iq_write_pos.load(std::memory_order_relaxed);
                     f0->ts_ns = dsp_t0;
-                    lv0.active_n_fft.store(N0, std::memory_order_relaxed);
                     {
                         std::lock_guard<std::mutex> lk(lv0.pub_mtx);
                         lv0.published = f0;
                     }
                     g_fpga.wf_pyr.ready_cv.notify_all();
+                }
+            }
+        }
+
+        // 2b. Background 24/7 Admin SNR Logger (zero extra FFT, probes ~500 bins around target freq @ 2 Hz)
+        {
+            static uint64_t snr_last_probe_ns = 0;
+            static double snr_acc_snr = 0.0, snr_acc_sig = 0.0, snr_acc_noise = 0.0;
+            static int snr_acc_cnt = 0;
+            static int64_t snr_last_bucket = -1;
+            static std::vector<float> snr_noise_buf;
+
+            if (g_fpga.snr_log.reset_accum.exchange(false, std::memory_order_relaxed)) {
+                snr_acc_snr = snr_acc_sig = snr_acc_noise = 0.0;
+                snr_acc_cnt = 0;
+                snr_last_bucket = -1;
+            }
+
+            const bool log_on = g_fpga.snr_log.enabled.load(std::memory_order_relaxed);
+            const bool force_now = g_fpga.snr_log.force_sample.load(std::memory_order_relaxed);
+            if ((log_on || force_now) && (force_now || dsp_t0 >= snr_last_probe_ns + 500000000ULL)) {
+                snr_last_probe_ns = dsp_t0;
+                const double tgt_hz = g_fpga.snr_log.freq_khz.load(std::memory_order_relaxed) * 1000.0;
+                const double bw_hz = static_cast<double>(std::max(200, std::min(20000, g_fpga.snr_log.bw_hz.load(std::memory_order_relaxed))));
+                const double df = cur_sr / static_cast<double>(n_in);
+                const double lo_hz = cur_is_real ? 3000.0 : (cur_cf - 0.485 * cur_sr);
+                const double hi_hz = cur_is_real ? (0.485 * cur_sr) : (cur_cf + 0.485 * cur_sr);
+
+                if (tgt_hz >= lo_hz && tgt_hz <= hi_hz && df > 0.1 && n_in >= 64) {
+                    const fftwf_complex* sb = ddc.spec_buf;
+                    constexpr float a0 = 0.35875f;
+                    constexpr float a1 = 0.244145f;
+                    constexpr float a2 = 0.07064f;
+                    constexpr float a3 = 0.00584f;
+                    const float inv_n = (cur_is_real ? 4000.0f : 2000.0f) / static_cast<float>(n_in);
+                    const float sc = inv_n * inv_n;
+
+                    auto eval_bh_pwr = [&](int b_signed) -> float {
+                        int k;
+                        if (cur_is_real) {
+                            if (b_signed < 3 || b_signed >= (n_in >> 1) - 3) return -1.0f;
+                            k = b_signed;
+                            const float re = a0 * sb[k][0] - a1 * (sb[k - 1][0] + sb[k + 1][0])
+                                           + a2 * (sb[k - 2][0] + sb[k + 2][0]) - a3 * (sb[k - 3][0] + sb[k + 3][0]);
+                            const float im = a0 * sb[k][1] - a1 * (sb[k - 1][1] + sb[k + 1][1])
+                                           + a2 * (sb[k - 2][1] + sb[k + 2][1]) - a3 * (sb[k - 3][1] + sb[k + 3][1]);
+                            return (re * re + im * im) * sc;
+                        } else {
+                            int half = n_in >> 1;
+                            if (b_signed <= -half + 3 || b_signed >= half - 3) return -1.0f;
+                            k = (b_signed >= 0) ? b_signed : (n_in + b_signed);
+                            auto wrap = [&](int idx) -> int {
+                                if (idx < 0) return idx + n_in;
+                                if (idx >= n_in) return idx - n_in;
+                                return idx;
+                            };
+                            const int km1 = wrap(k - 1), kp1 = wrap(k + 1);
+                            const int km2 = wrap(k - 2), kp2 = wrap(k + 2);
+                            const int km3 = wrap(k - 3), kp3 = wrap(k + 3);
+                            const float re = a0 * sb[k][0] - a1 * (sb[km1][0] + sb[kp1][0])
+                                           + a2 * (sb[km2][0] + sb[kp2][0]) - a3 * (sb[km3][0] + sb[kp3][0]);
+                            const float im = a0 * sb[k][1] - a1 * (sb[km1][1] + sb[kp1][1])
+                                           + a2 * (sb[km2][1] + sb[kp2][1]) - a3 * (sb[km3][1] + sb[kp3][1]);
+                            return (re * re + im * im) * sc;
+                        }
+                    };
+
+                    const double rel_hz = cur_is_real ? tgt_hz : (tgt_hz - cur_cf);
+                    const int b_c = static_cast<int>(std::llround(rel_hz / df));
+                    const int b_half = std::max(2, static_cast<int>(std::ceil((0.5 * bw_hz) / df)));
+
+                    // Measure signal maximum INSIDE target passband
+                    float p_sig = 0.0f;
+                    float p_inband_min = 1e30f;
+                    for (int b = b_c - b_half; b <= b_c + b_half; b++) {
+                        const float p = eval_bh_pwr(b);
+                        if (p >= 0.0f) {
+                            if (p > p_sig) p_sig = p;
+                            if (p < p_inband_min) p_inband_min = p;
+                        }
+                    }
+
+                    // Measure true noise floor from NEARBY NEIGHBORHOOD wings outside the passband
+                    // (guard band excludes signal skirts; 15th percentile ignores adjacent signals!)
+                    const int b_guard = b_half + std::max(2, b_half / 2);
+                    const int wing_bins = std::max(16, std::min(b_half * 4, static_cast<int>(std::ceil(30000.0 / df))));
+                    const int b_outer = b_guard + wing_bins;
+                    snr_noise_buf.clear();
+                    for (int b = b_c - b_outer; b <= b_c - b_guard; b++) {
+                        const float p = eval_bh_pwr(b);
+                        if (p >= 0.0f) snr_noise_buf.push_back(p);
+                    }
+                    for (int b = b_c + b_guard; b <= b_c + b_outer; b++) {
+                        const float p = eval_bh_pwr(b);
+                        if (p >= 0.0f) snr_noise_buf.push_back(p);
+                    }
+
+                    if (p_sig > 0.0f && (snr_noise_buf.size() >= 4 || p_inband_min < 1e29f)) {
+                        float p_noise;
+                        if (snr_noise_buf.size() >= 4) {
+                            const size_t pct_idx = (snr_noise_buf.size() * 15) / 100;
+                            std::nth_element(snr_noise_buf.begin(), snr_noise_buf.begin() + pct_idx, snr_noise_buf.end());
+                            p_noise = std::max(snr_noise_buf[pct_idx], 1e-30f);
+                        } else {
+                            p_noise = std::max(p_inband_min, 1e-30f);
+                        }
+                        const float snr_db = std::max(0.0f, std::min(90.0f, 10.0f * std::log10(p_sig / p_noise)));
+                        const float sig_db = 10.0f * std::log10(std::max(p_sig, 1e-30f)) - 90.0f;
+                        const float noise_db = sig_db - snr_db;
+
+                        g_fpga.snr_log.in_band.store(true, std::memory_order_relaxed);
+                        g_fpga.snr_log.cur_snr_db.store(snr_db, std::memory_order_relaxed);
+                        g_fpga.snr_log.cur_sig_db.store(sig_db, std::memory_order_relaxed);
+                        g_fpga.snr_log.cur_noise_db.store(noise_db, std::memory_order_relaxed);
+
+                        snr_acc_snr += static_cast<double>(snr_db);
+                        snr_acc_sig += static_cast<double>(sig_db);
+                        snr_acc_noise += static_cast<double>(noise_db);
+                        snr_acc_cnt++;
+
+                        const int iv = std::max(10, std::min(900, g_fpga.snr_log.interval_sec.load(std::memory_order_relaxed)));
+                        const int64_t wall_now = static_cast<int64_t>(std::time(nullptr));
+                        const int64_t cur_bucket = wall_now / iv;
+                        if (snr_last_bucket < 0) snr_last_bucket = cur_bucket;
+
+                        const bool do_flush = (force_now && g_fpga.snr_log.force_sample.exchange(false, std::memory_order_relaxed))
+                                           || (log_on && cur_bucket > snr_last_bucket && snr_acc_cnt > 0);
+                        if (do_flush && snr_acc_cnt > 0) {
+                            SnrPoint pt;
+                            pt.ts = force_now ? wall_now : (cur_bucket * iv);
+                            pt.snr_db = static_cast<float>(snr_acc_snr / snr_acc_cnt);
+                            pt.sig_db = static_cast<float>(snr_acc_sig / snr_acc_cnt);
+                            pt.noise_db = static_cast<float>(snr_acc_noise / snr_acc_cnt);
+
+                            snr_acc_snr = snr_acc_sig = snr_acc_noise = 0.0;
+                            snr_acc_cnt = 0;
+                            snr_last_bucket = cur_bucket;
+
+                            const int keep_d = std::max(1, std::min(30, g_fpga.snr_log.keep_days.load(std::memory_order_relaxed)));
+                            const int64_t cutoff = pt.ts - static_cast<int64_t>(keep_d) * 86400LL;
+                            bool need_compact = false;
+                            {
+                                std::lock_guard<std::mutex> lk(g_fpga.snr_log.mtx);
+                                g_fpga.snr_log.points.push_back(pt);
+                                size_t drop = 0;
+                                while (drop < g_fpga.snr_log.points.size() && g_fpga.snr_log.points[drop].ts < cutoff) drop++;
+                                if (drop > 0) {
+                                    g_fpga.snr_log.points.erase(g_fpga.snr_log.points.begin(),
+                                                                g_fpga.snr_log.points.begin() + static_cast<ptrdiff_t>(drop));
+                                }
+                                if (g_fpga.snr_log.last_compact_ts == 0) g_fpga.snr_log.last_compact_ts = pt.ts;
+                                if (pt.ts - g_fpga.snr_log.last_compact_ts >= 21600LL) {
+                                    g_fpga.snr_log.last_compact_ts = pt.ts;
+                                    need_compact = true;
+                                }
+                            }
+
+                            const std::string csv_path = std::string(DIR_CFG) + "/snr_logger.csv";
+                            if (need_compact) {
+                                std::vector<SnrPoint> snap;
+                                {
+                                    std::lock_guard<std::mutex> lk(g_fpga.snr_log.mtx);
+                                    snap = g_fpga.snr_log.points;
+                                }
+                                const std::string tmp_p = csv_path + ".tmp";
+                                FILE* fp = fopen(tmp_p.c_str(), "wb");
+                                if (fp) {
+                                    fprintf(fp, "epoch_sec,snr_db,sig_db,noise_db\n");
+                                    for (const auto& q : snap) {
+                                        fprintf(fp, "%lld,%.2f,%.2f,%.2f\n",
+                                                static_cast<long long>(q.ts), q.snr_db, q.sig_db, q.noise_db);
+                                    }
+                                    fclose(fp);
+#ifdef _WIN32
+                                    MoveFileExA(tmp_p.c_str(), csv_path.c_str(), MOVEFILE_REPLACE_EXISTING);
+#else
+                                    rename(tmp_p.c_str(), csv_path.c_str());
+#endif
+                                }
+                            } else {
+                                FILE* fp = fopen(csv_path.c_str(), "ab");
+                                if (fp) {
+                                    fprintf(fp, "%lld,%.2f,%.2f,%.2f\n",
+                                            static_cast<long long>(pt.ts), pt.snr_db, pt.sig_db, pt.noise_db);
+                                    fclose(fp);
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    g_fpga.snr_log.in_band.store(false, std::memory_order_relaxed);
+                    if (force_now) g_fpga.snr_log.force_sample.store(false, std::memory_order_relaxed);
                 }
             }
         }
@@ -1629,7 +1860,7 @@ int wf_pyr_target_n_for_zoom(double sr_hz, double df_wf_hz, double df_px_hz, int
                   : df_wf_hz;
 
     // If dsp_thread's shared Overlap-Save FFT (slot 0, zero extra FFT!) already has fine enough bins, use it!
-    const int ddc_n = g_fpga.wf_pyr.levels[0].active_n_fft.load(std::memory_order_relaxed);
+    const int ddc_n = g_fpga.wf_pyr.levels[0].ddc_n_fft.load(std::memory_order_relaxed);
     if (ddc_n >= 1024 && (sr_hz / static_cast<double>(ddc_n)) <= eff_df * 1.15) {
         out_slot = 0;
         return ddc_n;
@@ -1891,9 +2122,9 @@ void wf_pyramid_worker_loop()
                 }
                 active_mask |= (1u << lv_idx);
 
-                // Slot 0 is published directly by dsp_thread via zero-FFT frequency-domain BH when active_n_fft matches!
-                if (lv_idx == 0 && lv.active_n_fft.load(std::memory_order_relaxed) == lv.req_n_fft.load(std::memory_order_relaxed)
-                    && lv.active_n_fft.load(std::memory_order_relaxed) > 0) {
+                // Slot 0 is published directly by dsp_thread via zero-FFT frequency-domain BH when ddc_n_fft matches!
+                const int ddc_n0 = lv.ddc_n_fft.load(std::memory_order_relaxed);
+                if (lv_idx == 0 && ddc_n0 >= 1024 && ddc_n0 == lv.req_n_fft.load(std::memory_order_relaxed)) {
                     continue;
                 }
 
@@ -2102,6 +2333,48 @@ void peri_init()
     g_fpga.tcp_thread = std::thread(tcp_accept_loop);
     g_fpga.dsp_thread = std::thread(dsp_worker_loop);
     g_fpga.wf_pyr_thread = std::thread(wf_pyramid_worker_loop);
+
+    // Load persisted Admin SNR Logger config & history
+    {
+        const std::string cfg_p = std::string(DIR_CFG) + "/snr_logger.conf";
+        FILE* cf = fopen(cfg_p.c_str(), "rb");
+        if (cf) {
+            char line[256];
+            while (fgets(line, sizeof(line), cf)) {
+                char* eq = strchr(line, '=');
+                if (!eq) continue;
+                *eq = '\0';
+                std::string k = line;
+                std::string v = eq + 1;
+                while (!v.empty() && (v.back() == '\r' || v.back() == '\n' || v.back() == ' ')) v.pop_back();
+                if (k == "enabled") g_fpga.snr_log.enabled.store(atoi(v.c_str()) != 0);
+                else if (k == "freq_khz") { double f = atof(v.c_str()); if (f > 0.0) g_fpga.snr_log.freq_khz.store(f); }
+                else if (k == "bw_hz") g_fpga.snr_log.bw_hz.store(std::max(200, std::min(20000, atoi(v.c_str()))));
+                else if (k == "interval_sec") g_fpga.snr_log.interval_sec.store(std::max(10, std::min(900, atoi(v.c_str()))));
+                else if (k == "keep_days") g_fpga.snr_log.keep_days.store(std::max(1, std::min(30, atoi(v.c_str()))));
+                else if (k == "label") { std::lock_guard<std::mutex> lk(g_fpga.snr_log.mtx); g_fpga.snr_log.label = v; }
+            }
+            fclose(cf);
+        }
+        const std::string csv_p = std::string(DIR_CFG) + "/snr_logger.csv";
+        FILE* df = fopen(csv_p.c_str(), "rb");
+        if (df) {
+            const int keep_d = g_fpga.snr_log.keep_days.load();
+            const int64_t cutoff = static_cast<int64_t>(std::time(nullptr)) - static_cast<int64_t>(keep_d) * 86400LL;
+            char line[256];
+            std::lock_guard<std::mutex> lk(g_fpga.snr_log.mtx);
+            while (fgets(line, sizeof(line), df)) {
+                long long ts = 0;
+                float snr = 0.0f, sig = -120.0f, noi = -120.0f;
+                if (sscanf(line, "%lld,%f,%f,%f", &ts, &snr, &sig, &noi) == 4 && ts >= cutoff) {
+                    SnrPoint q;
+                    q.ts = ts; q.snr_db = snr; q.sig_db = sig; q.noise_db = noi;
+                    g_fpga.snr_log.points.push_back(q);
+                }
+            }
+            fclose(df);
+        }
+    }
 
     printf("opensdr: engine initialized (RX=%d, WF=%d, CF=%.3f kHz, ext_SR=%.0f Hz, fmt=%s, dcblock=%d, gain=%.1f dB, prebuf=%d ms, wf_div=%d, pyr=%d[thr=%d])\n",
            g_fpga.cfg.num_rx, g_fpga.cfg.num_wf,
@@ -2887,4 +3160,207 @@ double fpga_soft_sdr_span_hz() {
     const double lo_hz = std::max<double>(0.0, cf_hz - 0.5 * sr_hz);
     const double hi_hz = cf_hz + 0.5 * sr_hz;
     return std::max<double>(12000.0, hi_hz - lo_hz);
+}
+
+void fpga_snr_log_get_cfg_json(char* buf, size_t buf_size)
+{
+    if (!buf || buf_size < 32) return;
+    std::string lbl;
+    size_t cnt = 0;
+    int64_t last_ts = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_fpga.snr_log.mtx);
+        lbl = g_fpga.snr_log.label;
+        cnt = g_fpga.snr_log.points.size();
+        if (cnt > 0) last_ts = g_fpga.snr_log.points.back().ts;
+    }
+    const double sc_lo = freq_offset_kHz;
+    const double sc_hi = freq_offset_kHz + ui_real_srate_kHz;
+    snprintf(buf, buf_size,
+             "{\"enabled\":%d,\"freq_khz\":%.3f,\"label\":\"%s\",\"bw_hz\":%d,\"interval_sec\":%d,"
+             "\"keep_days\":%d,\"in_band\":%d,\"cur_snr\":%.2f,\"cur_sig\":%.2f,\"cur_noise\":%.2f,"
+             "\"count\":%zu,\"last_ts\":%lld,\"scale_lo_khz\":%.3f,\"scale_hi_khz\":%.3f}",
+             g_fpga.snr_log.enabled.load() ? 1 : 0,
+             g_fpga.snr_log.freq_khz.load(),
+             json_escape_str(lbl).c_str(),
+             g_fpga.snr_log.bw_hz.load(),
+             g_fpga.snr_log.interval_sec.load(),
+             g_fpga.snr_log.keep_days.load(),
+             g_fpga.snr_log.in_band.load() ? 1 : 0,
+             static_cast<double>(g_fpga.snr_log.cur_snr_db.load()),
+             static_cast<double>(g_fpga.snr_log.cur_sig_db.load()),
+             static_cast<double>(g_fpga.snr_log.cur_noise_db.load()),
+             cnt,
+             static_cast<long long>(last_ts),
+             sc_lo, sc_hi);
+}
+
+bool fpga_snr_log_save_kv(const char* kv_lines, char* err_buf, size_t err_size)
+{
+    if (!kv_lines) {
+        if (err_buf && err_size) snprintf(err_buf, err_size, "empty payload");
+        return false;
+    }
+
+    bool enabled = g_fpga.snr_log.enabled.load();
+    double freq_khz = g_fpga.snr_log.freq_khz.load();
+    int bw_hz = g_fpga.snr_log.bw_hz.load();
+    int interval_sec = g_fpga.snr_log.interval_sec.load();
+    int keep_days = g_fpga.snr_log.keep_days.load();
+    std::string label;
+    {
+        std::lock_guard<std::mutex> lk(g_fpga.snr_log.mtx);
+        label = g_fpga.snr_log.label;
+    }
+
+    const double prev_freq = freq_khz;
+    std::string input(kv_lines);
+    size_t pos = 0;
+    while (pos < input.size()) {
+        size_t end = input.find_first_of("\n;", pos);
+        if (end == std::string::npos) end = input.size();
+        std::string item = trim_ws(input.substr(pos, end - pos));
+        pos = end + 1;
+        size_t eq = item.find('=');
+        if (eq == std::string::npos) continue;
+        std::string k = trim_ws(item.substr(0, eq));
+        std::string v = trim_ws(item.substr(eq + 1));
+        if (k == "enabled") enabled = (atoi(v.c_str()) != 0);
+        else if (k == "freq_khz") { double f = atof(v.c_str()); if (f > 0.0 && f < 3000000.0) freq_khz = f; }
+        else if (k == "bw_hz") bw_hz = std::max(200, std::min(20000, atoi(v.c_str())));
+        else if (k == "interval_sec") interval_sec = std::max(10, std::min(900, atoi(v.c_str())));
+        else if (k == "keep_days") keep_days = std::max(1, std::min(30, atoi(v.c_str())));
+        else if (k == "label") {
+            std::string clean;
+            for (char c : v) {
+                unsigned char uc = static_cast<unsigned char>(c);
+                if (uc >= 0x20 && uc < 0x7f && c != '\n' && c != '\r') clean.push_back(c);
+            }
+            if (clean.size() > 48) clean.resize(48);
+            label = trim_ws(clean);
+        }
+    }
+
+    g_fpga.snr_log.enabled.store(enabled);
+    g_fpga.snr_log.freq_khz.store(freq_khz);
+    g_fpga.snr_log.bw_hz.store(bw_hz);
+    g_fpga.snr_log.interval_sec.store(interval_sec);
+    g_fpga.snr_log.keep_days.store(keep_days);
+    {
+        std::lock_guard<std::mutex> lk(g_fpga.snr_log.mtx);
+        g_fpga.snr_log.label = label;
+    }
+    if (std::abs(freq_khz - prev_freq) > 0.01) {
+        g_fpga.snr_log.reset_accum.store(true);
+    }
+
+    const std::string cfg_p = std::string(DIR_CFG) + "/snr_logger.conf";
+    const std::string tmp_p = cfg_p + ".tmp";
+    FILE* fp = fopen(tmp_p.c_str(), "wb");
+    if (!fp) {
+        if (err_buf && err_size) snprintf(err_buf, err_size, "cannot write %s", cfg_p.c_str());
+        return false;
+    }
+    fprintf(fp, "enabled=%d\nfreq_khz=%.3f\nlabel=%s\nbw_hz=%d\ninterval_sec=%d\nkeep_days=%d\n",
+            enabled ? 1 : 0, freq_khz, label.c_str(), bw_hz, interval_sec, keep_days);
+    fclose(fp);
+#ifdef _WIN32
+    MoveFileExA(tmp_p.c_str(), cfg_p.c_str(), MOVEFILE_REPLACE_EXISTING);
+#else
+    rename(tmp_p.c_str(), cfg_p.c_str());
+#endif
+    return true;
+}
+
+void fpga_snr_log_clear()
+{
+    {
+        std::lock_guard<std::mutex> lk(g_fpga.snr_log.mtx);
+        g_fpga.snr_log.points.clear();
+        g_fpga.snr_log.last_compact_ts = 0;
+    }
+    g_fpga.snr_log.reset_accum.store(true);
+    const std::string csv_p = std::string(DIR_CFG) + "/snr_logger.csv";
+    FILE* fp = fopen(csv_p.c_str(), "wb");
+    if (fp) {
+        fprintf(fp, "epoch_sec,snr_db,sig_db,noise_db\n");
+        fclose(fp);
+    }
+}
+
+void fpga_snr_log_sample_now()
+{
+    g_fpga.snr_log.force_sample.store(true, std::memory_order_relaxed);
+}
+
+char* fpga_snr_log_alloc_json()
+{
+    char cfg_buf[1024];
+    fpga_snr_log_get_cfg_json(cfg_buf, sizeof(cfg_buf));
+
+    std::vector<SnrPoint> snap;
+    {
+        std::lock_guard<std::mutex> lk(g_fpga.snr_log.mtx);
+        snap = g_fpga.snr_log.points;
+    }
+
+    std::string out;
+    out.reserve(strlen(cfg_buf) + snap.size() * 28 + 64);
+    out += "{\"cfg\":";
+    out += cfg_buf;
+    out += ",\"points\":[";
+    char row[64];
+    for (size_t i = 0; i < snap.size(); i++) {
+        if (i > 0) out.push_back(',');
+        snprintf(row, sizeof(row), "[%lld,%.1f,%.1f,%.1f]",
+                 static_cast<long long>(snap[i].ts),
+                 static_cast<double>(snap[i].snr_db),
+                 static_cast<double>(snap[i].sig_db),
+                 static_cast<double>(snap[i].noise_db));
+        out += row;
+    }
+    out += "]}";
+
+    char* res = static_cast<char*>(malloc(out.size() + 1));
+    if (res) {
+        std::memcpy(res, out.data(), out.size() + 1);
+    }
+    return res;
+}
+
+char* fpga_snr_log_alloc_csv()
+{
+    std::vector<SnrPoint> snap;
+    {
+        std::lock_guard<std::mutex> lk(g_fpga.snr_log.mtx);
+        snap = g_fpga.snr_log.points;
+    }
+
+    std::string out;
+    out.reserve(snap.size() * 44 + 64);
+    out += "timestamp_utc,epoch_sec,snr_db,sig_db,noise_db\n";
+    char row[96];
+    for (const auto& q : snap) {
+        time_t tt = static_cast<time_t>(q.ts);
+        struct tm gtm{};
+#ifdef _WIN32
+        gmtime_s(&gtm, &tt);
+#else
+        gmtime_r(&tt, &gtm);
+#endif
+        snprintf(row, sizeof(row), "%04d-%02d-%02dT%02d:%02d:%02dZ,%lld,%.2f,%.2f,%.2f\n",
+                 gtm.tm_year + 1900, gtm.tm_mon + 1, gtm.tm_mday,
+                 gtm.tm_hour, gtm.tm_min, gtm.tm_sec,
+                 static_cast<long long>(q.ts),
+                 static_cast<double>(q.snr_db),
+                 static_cast<double>(q.sig_db),
+                 static_cast<double>(q.noise_db));
+        out += row;
+    }
+
+    char* res = static_cast<char*>(malloc(out.size() + 1));
+    if (res) {
+        std::memcpy(res, out.data(), out.size() + 1);
+    }
+    return res;
 }

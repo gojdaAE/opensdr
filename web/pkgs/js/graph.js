@@ -31,10 +31,18 @@ function graph_init(canvas, opt)
    gr.xi = 0;					// initial x value as grid scrolls left until panel full
    gr.secs_last = 0;
    gr.redraw_scale = false;
-   gr.clr_color = 'mediumBlue';
-   gr.bg_color = 'ghostWhite';
-   gr.grid_color = 'lightGrey';
-   gr.scale_color = 'white';
+   var _isMod = document.documentElement && document.documentElement.classList.contains('ui-modern');
+   var _cv = function(name, fb) {
+      if (!_isMod) return fb;
+      try { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fb; }
+      catch(e) { return fb; }
+   };
+   gr.clr_color = _cv('--ui-surface', 'mediumBlue');
+   gr.bg_color = _cv('--ui-bg', 'ghostWhite');
+   gr.grid_color = _cv('--ui-border', 'lightGrey');
+   gr.scale_color = _cv('--ui-text-muted', 'white');
+   gr.text_color = _cv('--ui-text', 'black');
+   gr.default_plot_color = _cv('--ui-accent', 'black');
    
    gr.last_last = 0;
 
@@ -47,7 +55,7 @@ function graph_init(canvas, opt)
    gr.averaging = w3_opt(opt, 'averaging', false);
    gr.timestamp = w3_opt(opt, 'timestamp', false);
    gr.UTC = w3_opt(opt, 'UTC', true);
-   gr.plot_color = w3_opt(opt, 'color', 'black');
+   gr.plot_color = w3_opt(opt, 'color', gr.default_plot_color || 'black');
    
    if (gr.dBm) {
       gr.padding_tb = 20;
@@ -206,9 +214,9 @@ function graph_plot(gr, val_dB, opt)
 		ct.fillStyle = gr.clr_color;
 		ct.fillRect(w,0, gr.scaleWidth,h);
       ct.fillStyle = gr.scale_color;
-      ct.font = '10px Verdana';
+      ct.font = '10px "Google Sans Code", ui-monospace, Consolas, monospace';
       for (var dB = gr.lo; (dB = gridC_10dB(dB)) <= gr.hi; dB++) {
-         ct.fillText(dB +' '+ gr.db_units, w+2,y_dB(dB)+4, gr.scaleWidth);
+         ct.fillText(dB +' '+ gr.db_units, w+4,y_dB(dB)+4, gr.scaleWidth-4);
       }
       gr.redraw_scale = false;
    }
@@ -252,7 +260,7 @@ function graph_plot(gr, val_dB, opt)
       if (gr.x_tick == 100) {
          var tstamp = gr.UTC? (gr.time_mark.toUTCString().substr(17,8) +' UTC') : (gr.time_mark.toString().substr(16,8) +' L');
          var xt = w - 90 + ct.measureText(tstamp).width / 2;
-	      w3_fillText(ct, xt, h-10, tstamp, 'black', '14px Arial', 1);
+	      w3_fillText(ct, xt, h-10, tstamp, gr.text_color || 'black', '12px "Google Sans Code", ui-monospace, Consolas, monospace', 1);
       }
       if (gr.x_tick == 300) gr.x_tick = 0;
       if (gr.x_tick) gr.x_tick++;

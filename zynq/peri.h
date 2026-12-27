@@ -61,4 +61,10 @@ extern double fpga_soft_sdr_scale_offset_khz();
 extern double fpga_soft_sdr_span_hz();
 extern double fpga_soft_sdr_active_cf_hz();
 extern double fpga_soft_sdr_active_sr_hz();
+extern void fpga_snr_log_get_cfg_json(char* buf, size_t buf_size);
+extern bool fpga_snr_log_save_kv(const char* kv_lines, char* err_buf, size_t err_size);
+extern void fpga_snr_log_clear();
+extern void fpga_snr_log_sample_now();
+extern char* fpga_snr_log_alloc_json();
+extern char* fpga_snr_log_alloc_csv();
 #endif

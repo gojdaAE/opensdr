@@ -89,25 +89,8 @@ function waterfall_controls_setup()
 	var controls_html =
 		w3_div('id-waterfall-controls w3-text-white',
 		   w3_divs('',
-            w3_div('w3-medium w3-text-aqua w3-margin-B-16', '<b>Waterfall control</b>'),
+            w3_div('w3-medium w3-text-aqua w3-margin-B-12', '<b>Waterfall control</b>'),
 
-            w3_col_percent('ui-extension-control-grid ui-waterfall-aperture-grid ui-extension-level-row w3-valign w3-margin-T-8/',
-               w3_text('w3-text-css-orange', '<b>Aperture<br>auto<br>mode</b>'), 17,
-               w3_select('id-wfext-aper-algo w3-text-red', 'Averaging', '', 'wfext.aper_algo', wfext.aper_algo, wfext.aper_algo_s, 'waterfall_aper_algo_cb'), 20,
-               w3_div('id-wfext-aper-param',
-                  w3_slider('id-wfext-aper-param-slider', 'Parameter', 'wfext.aper_param', wfext.aper_param, 0, 10, 1, 'waterfall_aper_param_cb')
-               ), 40,
-               '&nbsp;', 3, w3_div('id-wfext-aper-param-field')
-            ),
-            
-            w3_inline('id-wfext-maxmin w3-background-fade w3-margin-T-8 w3-hide w3-text-white w3-small|background:var(--ui-surface-2)/',
-               'Min/max:&nbsp;', w3_div('id-wfext-min'), '/', w3_div('id-wfext-max'), '&nbsp;=&nbsp;',
-               w3_div('id-wfext-min-comp'), '/', w3_div('id-wfext-max-comp'), '&nbsp;(computed) +&nbsp;',
-               w3_div('id-wfext-min-floor'), '/', w3_div('id-wfext-max-ceil'), '&nbsp;(floor/ceil)'
-            ),
-            w3_div('id-wfext-maxmin-spacer w3-margin-T-8 w3-small', '&nbsp;'),
-            
-            //w3_hr('w3-margin-10'),
             w3_inline('w3-margin-T-8/w3-hspace-16',
                w3_text('w3-text-css-orange', '<b>Timestamps</b>'),
                w3_select('id-wfext-tstamp '+ wfext.sfmt, '', '', 'wfext.tstamp_i', wfext.tstamp_i, wfext.tstamp_s, 'wfext_tstamp_cb'),
@@ -116,8 +99,7 @@ function waterfall_controls_setup()
                w3_select(wfext.sfmt, '', '', 'wf.ts_tz', wf.ts_tz, wfext.tstamp_tz_s, 'w3_num_cb')
             ),
             
-            //w3_hr('w3-margin-10'),
-            w3_inline('w3-margin-T-8/w3-hspace-16',
+            w3_inline('w3-margin-T-12/w3-hspace-16',
                w3_text('w3-text-css-orange', '<b>FFT</b>'),
                w3_select(wfext.sfmt, '', 'window function', 'wfext.winf_i', wfext.winf_i, wfext.winf_s, 'wfext_winf_cb'),
                w3_select(wfext.sfmt, '', 'interpolation', 'wfext.interp_i', wfext.interp_i, wfext.interp_s, 'wfext_interp_cb'),
@@ -127,23 +109,12 @@ function waterfall_controls_setup()
 		);
 
 	ext_panel_show(controls_html, null);
-	ext_set_controls_width_height(440, 250);
-	
-	if (wf.aper == kiwi.aper_e.auto) {
-      w3_show_inline('id-wfext-maxmin');
-      waterfall_maxmin_cb();
-      w3_hide('id-wfext-maxmin-spacer');
-   }
+	ext_set_controls_width_height(430, 155);
 }
 
 function waterfall_init()
 {
-   var init_aper = +ext_get_cfg_param('init.aperture', -1, EXT_NO_SAVE);
-   var last_aper = readCookie('last_aper', (init_aper == -1)? 0 : init_aper);
-   if (isArg(wf_auto)) last_aper = wf_auto? 1:0;
-   console.log('waterfall_init: last_aper='+ last_aper +' init_aper='+ init_aper +' wfa='+ wf_auto +' url_tstamp='+ wf.url_tstamp);
-   wf_aper_cb('wf.aper', last_aper, false);     // writes 'last_aper' cookie
-   w3_show('id-aper-data');
+   wf_aper_cb('wf.aper', 0, false);
    
    // allow URL param to override
    if (wf_interp != -1) {
@@ -271,6 +242,9 @@ function wfext_tstamp_cb(path, idx, first)
 	   wfext_tstamp_custom_cb(el_custom, w3_get_value(el_custom));
    } else {
       wfext.tstamp = wfext.tstamp_v[idx];
+      if (!wfext.tstamp && typeof waterfall_clear_timestamps == 'function') {
+         waterfall_clear_timestamps();
+      }
    }
 }
 

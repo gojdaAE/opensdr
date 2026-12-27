@@ -30,6 +30,7 @@ Boston, MA  02110-1301, USA.
 #include "web.h"
 #include "gps_.h"
 #include "cfg.h"
+#include "dx.h"
 #include "coroutines.h"
 #include "net.h"
 #include "clk.h"

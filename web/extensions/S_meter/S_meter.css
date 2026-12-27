@@ -1,1 +1,50 @@
-/* S_meter.css */
+#id-S_meter-data {
+   background: var(--ui-bg-raised, #0a0f14);
+   border: 1px solid var(--ui-border, #1e2c3c);
+   border-radius: var(--ui-radius, 8px);
+   box-shadow: var(--ui-shadow, 0 8px 24px rgba(0, 0, 0, 0.45));
+   font-family: var(--ui-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace);
+   color: var(--ui-text, #c9d6e4);
+   overflow: hidden;
+   margin: 0 auto;
+}
+
+.cl-sm-hdr {
+   display: flex;
+   align-items: center;
+   justify-content: space-between;
+   padding: 6px 12px;
+   background: var(--ui-surface, #0e161f);
+   border-bottom: 1px solid var(--ui-border, #1a2634);
+   font-size: 11px;
+   letter-spacing: 0.03em;
+   gap: 10px;
+}
+
+.cl-sm-title {
+   font-weight: 700;
+   color: var(--ui-accent, #8ab4f8);
+   white-space: nowrap;
+}
+
+.cl-sm-stats {
+   display: flex;
+   align-items: center;
+   gap: 12px;
+   flex-wrap: wrap;
+   justify-content: flex-end;
+}
+
+.cl-sm-stat-now {
+   color: var(--ui-success, #5ec98b);
+   font-weight: 700;
+}
+
+.cl-sm-stat-snr {
+   color: var(--ui-warning, #e2b86b);
+   font-weight: 600;
+}
+
+.cl-sm-stat-dim {
+   color: var(--ui-text-muted, #7b8fa3);
+}

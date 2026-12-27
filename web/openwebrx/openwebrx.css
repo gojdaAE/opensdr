@@ -111,7 +111,7 @@ html, body
 #id-rx-title
 {
 	position: absolute;
-	left: 15px;
+	left: 85px;
 	top: 8px;
 	white-space:nowrap;
 	overflow: hidden;
@@ -125,7 +125,7 @@ html, body
 #id-rx-desc
 {
 	position: absolute;
-	left: 15px;
+	left: 85px;
 	top: 29px;
 	white-space:nowrap;
 	overflow: hidden;
@@ -1061,6 +1061,41 @@ html, body
 	padding: 4px;
 	border-radius: 4px;
 	-moz-border-radius: 4px;
+}
+
+.cl-wf-ts-badge
+{
+	position: absolute;
+	top: 0;
+	left: 10px;
+	z-index: 15;
+	pointer-events: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.cl-wf-ts-pill
+{
+	transform: translateY(-50%);
+	padding: 2px 9px;
+	border-radius: 5px;
+	background: rgba(10, 15, 22, 0.85);
+	border: 1px solid rgba(255, 255, 255, 0.22);
+	color: #f0f6fc;
+	font-family: ui-monospace, Consolas, monospace;
+	font-size: 12.5px;
+	font-weight: 600;
+	line-height: 1.3;
+	white-space: nowrap;
+}
+
+.cl-wf-ts-tick
+{
+	transform: translateY(-50%);
+	width: 18px;
+	height: 1px;
+	background: rgba(240, 246, 252, 0.42);
 }
 
 /*---- end generic .class */
