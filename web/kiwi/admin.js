@@ -1392,18 +1392,14 @@ function update_status_cb(status)
    var result_row = w3_el('id-update-result-row');
    var result = w3_el('id-update-result');
    if (update_available && result_row && result) {
-      var changes = String(status.release_changes || '').split('\n').filter(function(change) {
-         return change != '';
-      }).map(function(change) {
-         return '<li>'+ update_escape_html(change) +'</li>';
-      }).join('');
+      var changes_html = status.release_changes ? kiwi_render_changelog_md(status.release_changes) : '';
       result.innerHTML =
          '<div><b>Installed version:</b> '+ kiwi_fmt_ver(status.vmaj, status.vmin) +'</div>' +
          '<div><b>New version:</b> '+ kiwi_fmt_ver(status.pmaj, status.pmin) +
          (status.release_date? ' — '+ update_escape_html(status.release_date) : '') +'</div>' +
          (status.release_filename? '<div>'+ update_escape_html(status.release_filename) +'</div>' : '') +
          '<div id="id-update-result-progress" class="ui-admin-update-result-progress">Ready to install</div>' +
-         (changes? '<h4>Changes</h4><ul>'+ changes +'</ul>' : '');
+         (changes_html? '<h4>Changes</h4>'+ changes_html : '');
       w3_show_block(result_row);
       update_primary_set('install');
    } else {
@@ -1515,14 +1511,13 @@ function update_release_select_cb(release_id)
          card.setAttribute('aria-selected', selected? 'true' : 'false');
       });
 
-   var changes = Array.isArray(release.changes)? release.changes.map(function(change) {
-      return '<li>'+ update_escape_html(change) +'</li>';
-   }).join('') : '';
+   var changes_html = (Array.isArray(release.changes) && release.changes.length)?
+      kiwi_render_changelog_md(release.changes.join('\n')) : '';
    details.innerHTML =
       '<div><b>'+ update_escape_html(release.date || id) +'</b> — '+
          update_escape_html(download.filename || '') +'</div>' +
       (release.local? '<div class="ui-admin-release-local">Cached locally</div>' : '<div class="ui-admin-release-local">Will download from GitHub</div>') +
-      (changes? '<ul>'+ changes +'</ul>' : '');
+      changes_html;
 }
 
 function update_release_install_cb(reboot)

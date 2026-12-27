@@ -400,7 +400,10 @@ static bool github_parse_release_obj(const char* json, const jsmntok_t* tok, int
 
     std::string body;
     if (json_string_value(json, tok, json_object_value(json, tok, obj, "body"), &body)) {
-        if (body.size() > 1500) body.resize(1500);
+        if (body.size() > 4096) {
+            size_t cut = body.rfind('\n', 4096);
+            body.resize((cut != std::string::npos && cut > 512) ? cut : 4096);
+        }
         r.changes = body;
     }
 

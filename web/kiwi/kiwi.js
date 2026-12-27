@@ -2605,6 +2605,54 @@ function kiwi_fmt_ver(maj, min)
    return 'v'+ maj +'.'+ min;
 }
 
+function kiwi_render_changelog_md(raw)
+{
+   if (!raw) return '';
+   var esc = function(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+         .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+   };
+   var fmt_inline = function(s) {
+      var code_spans = [];
+      var out = esc(s).replace(/`([^`]+)`/g, function(_, c) {
+         code_spans.push('<code style="background:rgba(128,128,128,0.22);padding:1px 4px;border-radius:3px;font-family:monospace;font-size:0.92em">'+ c +'</code>');
+         return '\x00CODE' + (code_spans.length - 1) + '\x00';
+      });
+      out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+      out = out.replace(/\x00CODE(\d+)\x00/g, function(_, i) { return code_spans[+i]; });
+      return out;
+   };
+   var lines = String(raw).replace(/\r\n?/g, '\n').split('\n');
+   var html = [];
+   var in_ul = false;
+   var close_ul = function() {
+      if (in_ul) { html.push('</ul>'); in_ul = false; }
+   };
+   for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim();
+      if (!line) { close_ul(); continue; }
+      var hm = line.match(/^(#{1,4})\s+(.+)$/);
+      if (hm) {
+         close_ul();
+         var lvl = hm[1].length;
+         var sz = (lvl <= 2)? '14px' : '13px';
+         var col = (lvl <= 2)? 'inherit' : 'var(--ui-accent, #58a6ff)';
+         html.push('<div style="font-weight:700;font-size:'+ sz +';color:'+ col +';margin:10px 0 4px 0">'+ fmt_inline(hm[2]) +'</div>');
+         continue;
+      }
+      var bm = line.match(/^[-*•]\s+(.+)$/);
+      if (bm) {
+         if (!in_ul) { html.push('<ul style="margin:4px 0 6px 0;padding-left:20px">'); in_ul = true; }
+         html.push('<li style="margin:2px 0;line-height:1.45">'+ fmt_inline(bm[1]) +'</li>');
+         continue;
+      }
+      close_ul();
+      html.push('<div style="margin:3px 0;line-height:1.45">'+ fmt_inline(line) +'</div>');
+   }
+   close_ul();
+   return '<div class="ui-admin-changelog" style="margin-top:6px">'+ html.join('') +'</div>';
+}
+
 function update_cb(fail_reason, pending, in_progress, rx_chans, gps_chans, vmaj, vmin, pmaj, pmin,
    build_date, build_time, msg_txt, release_date, release_filename, release_changes, restart_required, last_check)
 {
@@ -2668,10 +2716,7 @@ function update_cb(fail_reason, pending, in_progress, rx_chans, gps_chans, vmaj,
 				s += '<br>Running newer version than latest GitHub release ('+ kiwi_fmt_ver(pmaj, pmin) +')';
 		}
       if (release_changes) {
-         var changes = release_changes.split('\n').map(function(change) {
-            return '<li>'+ escape_html(change) +'</li>';
-         }).join('');
-         s += '<br><b>Release changes</b><ul>'+ changes +'</ul>';
+         s += '<br><b>Release changes</b>'+ kiwi_render_changelog_md(release_changes);
       }
 		msg_update.innerHTML = s;
 	}
