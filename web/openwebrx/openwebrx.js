@@ -557,7 +557,23 @@ function toggle_panel(panel, set)
 	
 	var arrow_width = 12, hideWidth = divPanel.activeWidth + 2*15;
 	var rightSide = (divPanel.getAttribute('data-panel-pos') == "right");
+	var isModernMobileCtrl = (panel == 'id-control' &&
+	   document.documentElement && document.documentElement.classList.contains('ui-modern') &&
+	   (window.innerWidth || 1280) <= 768);
 	var from, to;
+
+	if (isModernMobileCtrl) {
+	   divPanel.style.right = '';
+	   divPanel.style.left = '';
+	   divPanel.style.transform = '';
+	   w3_hide(panel +'-'+ (divPanel.panelShown? 'hide':'show'));
+	   w3_show_block(panel +'-'+ (divPanel.panelShown? 'show':'hide'));
+	   divPanel.panelShown ^= 1;
+	   w3_set_props(divPanel, 'is-panel-hidden', !divPanel.panelShown);
+	   divVis.style.right = '';
+	   freqset_select();
+	   return;
+	}
 
 	hideWidth = rightSide? -hideWidth : -hideWidth;
 	if (divPanel.panelShown) {
@@ -580,6 +596,7 @@ function toggle_panel(panel, set)
 	w3_hide(panel +'-'+ (divPanel.panelShown? 'hide':'show'));
 	w3_show_block(panel +'-'+ (divPanel.panelShown? 'show':'hide'));
 	divPanel.panelShown ^= 1;
+	w3_set_props(divPanel, 'is-panel-hidden', !divPanel.panelShown);
 
 	var visOffset = divPanel.activeWidth - visIcon;
 	var visHoffset = (divPanel.scrollable)? -kiwi_scrollbar_width() : visBorder;
@@ -610,6 +627,10 @@ function openwebrx_resize(a)
    extint_environment_changed( { resize:1, passband_screen_location:1 } );
 	resize_scale(a);
 	check_top_bar_congestion();
+	var lblCol = w3_el('id-smeter-labels');
+	if (lblCol && lblCol.clientWidth >= 100 && Math.abs(lblCol.clientWidth - (owrx._smeter_bar_w || 0)) > 4) {
+	   smeter_init(owrx.force_no_agc_thresh_smeter);
+	}
 }
 
 /*
@@ -651,9 +672,9 @@ function check_top_bar_congestion()
 {
 	if (document.documentElement && document.documentElement.classList.contains('ui-modern')) {
 	   var vw = window.innerWidth || 1280;
-	   w3_visible('id-mid-owner-container', vw >= 920);
-	   w3_visible('id-mid-info-container', vw >= 760);
-	   w3_visible('id-topbar-right-container', vw >= 560);
+	   w3_show_hide('id-mid-owner-container', vw >= 980);
+	   w3_show_hide('id-mid-info-container', vw >= 780);
+	   w3_show_hide('id-topbar-right-container', vw >= 300);
 	   return;
 	}
 
@@ -3864,9 +3885,11 @@ function mobile_init()
 	var mobile = owrx.mobile = ext_mobile_info();
    //console.log('$ wh='+ mobile.width +','+ mobile.height);
 	
-	// anything smaller than iPad: remove top bar and switch control panel to "off".
+	var isModernUi = !!(document.documentElement && document.documentElement.classList.contains('ui-modern'));
+
+	// anything smaller than iPad: switch control panel to "off" (keep sleek mobile top/band bars in modern UI).
 	if (mobile.small) {
-	   toggle_or_set_hide_bars(owrx.HIDE_TOPBAR);
+	   if (!isModernUi) toggle_or_set_hide_bars(owrx.HIDE_TOPBAR);
 	   optbar_focus('optbar-off', 'init');
 	}
 	
@@ -3874,8 +3897,8 @@ function mobile_init()
 	if (mobile.narrow) {
 	   w3_hide('id-readme');   // don't show readme panel closed icon
 	   
-	   // remove top bar and band/label areas on phones
-	   if (mobile.width < 600) {
+	   // remove top bar and band/label areas on phones in classic UI only
+	   if (!isModernUi && mobile.width < 600) {
 	      toggle_or_set_hide_bars(owrx.HIDE_ALLBARS);
 	   }
 	}
@@ -3914,6 +3937,20 @@ function mobile_scale_control_panel(mobile, doScale)
 {
    mobile = mobile || owrx.mobile;
    var el = w3_el('id-control');
+   var isModernUi = !!(document.documentElement && document.documentElement.classList.contains('ui-modern'));
+   if (isModernUi && (window.innerWidth || 1280) <= 768 && (window.innerHeight || 800) >= 380) {
+      el.panel_isScaled = false;
+      el.style.removeProperty('--ui-panel-font-size');
+      el.style.removeProperty('--ui-panel-label-size');
+      el.style.removeProperty('--ui-panel-small-size');
+      el.style.removeProperty('--ui-panel-control-height');
+      el.style.transform = '';
+      el.style.transformOrigin = '';
+      el.style.right = '';
+      el.style.left = '';
+      setTimeout(function() { smeter_init(owrx.force_no_agc_thresh_smeter); }, 60);
+      return;
+   }
       el.panel_isScaled = doScale;
 
    if (doScale) {
@@ -6465,6 +6502,19 @@ function freq_link_update_cb(path, param, first)
    w3_copy_to_clipboard(param);
 }
 
+function freqset_normalize_input(obj)
+{
+	if (!obj || typeof(obj.value) !== 'string') return;
+	var v = obj.value;
+	var nv = v.replace(/[\/юЮ]/g, '.');
+	if (!nv.includes(':')) nv = nv.replace(/,/g, '.');
+	if (nv !== v) {
+		var s = obj.selectionStart, e = obj.selectionEnd;
+		obj.value = nv;
+		try { if (s !== null && e !== null) obj.setSelectionRange(s, e); } catch (ex) {}
+	}
+}
+
 function freqset_complete(from)
 {
 	if (owrx.waterfall_tuned > 0) {
@@ -6477,6 +6527,7 @@ function freqset_complete(from)
 	//console.log("FCMPL from="+ from +" obj="+ typeof(obj) +" val="+ (obj.value).toString());
 	kiwi_clearTimeout(freqset_tout);
 	if (isUndefined(obj) || obj == null) return;		// can happen if SND comes up long before W/F
+	freqset_normalize_input(obj);
 	
 	var iPhone = kiwi_is_iPhone();
    var a, f, pb;
@@ -6596,6 +6647,7 @@ function freqset_keyup(obj, evt)
 {
 	//console.log("FKU obj="+ typeof(obj) +" val="+ obj.value +' ignore_next_keyup_event='+ ignore_next_keyup_event);
 	//console.log(obj); console.log(evt);
+	freqset_normalize_input(obj);
 	kiwi_clearTimeout(freqset_tout);
 	
 	// Ignore modifier-key key-up events triggered because the frequency box is selected while
@@ -10732,7 +10784,7 @@ function panels_setup()
             '<form id="id-freq-form" name="form_freq" action="#" onsubmit="freqset_complete(0); return false;">' +
                w3_input('w3-custom-events w3-font-16px|margin: 2px 0 0 2px; padding:0 4px; width:'+ freq_field_width() +
                '|type="text" title="type h or ? for help"' + mobile +
-               ' onchange="freqset_complete(1)" onkeyup="freqset_keyup(this, event)"', '', 'id-freq-input') +
+               ' oninput="freqset_normalize_input(this)" onchange="freqset_complete(1)" onkeyup="freqset_keyup(this, event)"', '', 'id-freq-input') +
             '</form>'
          ) +
 
