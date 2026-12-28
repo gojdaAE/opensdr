@@ -9,34 +9,42 @@ on:
 
 jobs:
   build-linux:
-    name: Build & Verify Linux x86_64
+    name: Build & Verify Linux x86_64 (Ubuntu 22.04 / GLIBC 2.35)
     runs-on: ubuntu-latest
+    container:
+      image: ubuntu:22.04
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
       - name: Install build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl git \
             build-essential cmake pkg-config perl \
             libfftw3-dev zlib1g-dev libfdk-aac-dev \
             libcurl4-openssl-dev libssl-dev \
             libconfig++-dev libsqlite3-dev libusb-1.0-0
+
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Build and package OpenSDR Linux
         run: |
           chmod +x linux/*.sh
           ./linux/build_linux.sh
 
-      - name: Smoke test Linux binary
+      - name: Smoke test Linux binary & verify GLIBC <= 2.35
         run: |
           mkdir -p /tmp/opensdr-ci-test
           tar -xzf OpenSDR-linux-x86_64.tar.gz -C /tmp/opensdr-ci-test
           ldd /tmp/opensdr-ci-test/websdr.bin
           ! ldd /tmp/opensdr-ci-test/websdr.bin | grep -q "not found"
+          echo "=== Required GLIBC symbol versions ==="
+          objdump -T /tmp/opensdr-ci-test/websdr.bin | grep -oE 'GLIBC_[0-9.]+' | sort -uV
+          ! objdump -T /tmp/opensdr-ci-test/websdr.bin | grep -qE 'GLIBC_2\.(3[6-9]|[4-9][0-9])'
           cd /tmp/opensdr-ci-test
           WEBSDR_HARNESS_PORT=18073 SOFT_IQ_SRC=synth ./websdr.bin > /tmp/opensdr-ci.log 2>&1 &
           PID=$!
