@@ -365,45 +365,40 @@ html, body
 #id-band-container
 {
     position: relative;
-	height: 110px;
+    height: 20px;
+    overflow: hidden;
 }
 
 #id-band-canvas
 {
-	height: 30px;
-	position: absolute;
-	top: 0px;
-	left: 0px;
+    height: 20px;
+    position: absolute;
+    top: 0px;
+    left: 0px;
+    display: block;
 }
 
 #id-dx-container
 {
-	height: 80px;
-	position: absolute;
-	top: 30px;
-	left: 0px;
-	background-color: whiteSmoke;
-	z-index: 100;
+    display: none !important;
+    height: 0 !important;
 }
 
 #id-dx-canvas
 {
-	position: absolute;
-	top: 0px;
-	left: 0px;
-	background-color: 0;    /* transparent */
-	z-index: 99;
+    display: none !important;
+    height: 0 !important;
 }
 
 #id-scale-container
 {
     position: relative;
-	height: 47px;
+    height: 47px;
 }
 
 #id-scale-canvas
 {
-	height: 47px;
+    height: 47px;
 	position: absolute;
 	left: 0px;
 	z-index: 100;

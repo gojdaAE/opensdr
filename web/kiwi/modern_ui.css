@@ -1739,9 +1739,10 @@
 }
 
 .ui-modern #id-band-container {
-   display: none !important;
-   height: 0 !important;
+   display: block !important;
+   height: 20px !important;
    background: var(--ui-bg-raised);
+   border-bottom: 1px solid var(--ui-border);
    overflow: hidden;
 }
 
@@ -1750,8 +1751,8 @@
 }
 
 .ui-modern #id-dx-container {
-   border-top: 0 !important;
-   background: var(--ui-bg-raised) !important;
+   display: none !important;
+   height: 0 !important;
 }
 
 .ui-modern #id-scale-canvas {

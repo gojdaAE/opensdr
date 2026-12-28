@@ -1483,15 +1483,112 @@ function shift_event(evt, from)
 
 demodulator_default_analog.prototype = new demodulator();
 
+function scale_band_color(svcKey, fallback)
+{
+	switch (svcKey) {
+		case 'A': return '#4ade80'; // Amateur (soft emerald)
+		case 'B': return '#f59e0b'; // Broadcast (warm amber)
+		case 'N': return '#38bdf8'; // Aero / Nav (sky)
+		case 'M': return '#60a5fa'; // Maritime (sapphire)
+		case 'U': return '#c084fc'; // Utility / Weather (lavender)
+		case 'I': return '#fb7185'; // ISM / LPD / PMR (coral)
+		case 'T': return '#fcd34d'; // Time signals (gold)
+		case 'L': return '#2dd4bf'; // Beacons / IBP (teal)
+		default:  return fallback || '#94a3b8';
+	}
+}
+
+function scale_band_short_label(b1, b2)
+{
+	var n = (b1 && b1.name) ? String(b1.name).trim() : '';
+	if (!n) return '';
+	switch (b1.svc) {
+		case 'B':
+			if (/bc|fm|am|mw|lw/i.test(n)) return n;
+			return n + ' BC';
+		case 'A':
+			return n;
+		case 'N':
+			return /air/i.test(n) ? n : (n + ' Aero');
+		case 'M':
+			return /mar/i.test(n) ? n : (n + ' Mar');
+		default:
+			return n;
+	}
+}
+
+function scale_visible_bands(r)
+{
+	var raw = [];
+	if (!r || !isDefined(cfg) || !cfg.init) return raw;
+	var _dxcfg = (typeof dx_cfg_db == 'function') ? dx_cfg_db() : null;
+	if (!_dxcfg || !isArray(_dxcfg.bands)) return raw;
+	var _kiwi_bands = (typeof kiwi_bands_db == 'function') ? kiwi_bands_db(dx.INIT_BANDS_NO) : null;
+	if (!_kiwi_bands) return raw;
+
+	var ITU_region = cfg.init.ITU_region + 1;
+	var start = r.start, end = r.end;
+	var maxW = window.innerWidth;
+
+	for (var i = 0; i < _dxcfg.bands.length; i++) {
+		var b1 = _dxcfg.bands[i];
+		var b2 = _kiwi_bands[i];
+		if (!b1 || !b2) continue;
+		if (kiwi.isOffset ? !b2.isOffset : b2.isOffset) continue;
+		if (!(b1.itu == kiwi.BAND_SCALE_ONLY || b1.itu == kiwi.ITU_ANY || b1.itu == ITU_region)) continue;
+
+		var bmin = b2.minHz, bmax = b2.maxHz;
+		if (bmax <= start || bmin >= end) continue;
+		var f1 = Math.max(start, bmin);
+		var f2 = Math.min(end, bmax);
+		var x1 = Math.max(0, scale_px_from_freq(f1, r));
+		var x2 = Math.min(maxW, scale_px_from_freq(f2, r));
+		var w = x2 - x1;
+		if (w < 3) continue;
+
+		var svc = (typeof band_svc_lookup == 'function') ? band_svc_lookup(b1.svc) : null;
+		// Priority: Amateur/Broadcast beat generic overlapping maritime/utility slices
+		var prio = (b1.svc === 'A') ? 3 : ((b1.svc === 'B' || b1.svc === 'I') ? 2 : 1);
+		raw.push({
+			x1: x1, x2: x2, w: w, prio: prio,
+			color: scale_band_color(b1.svc, svc ? svc.o.color : null),
+			label: scale_band_short_label(b1, b2),
+			clipL: bmin < start,
+			clipR: bmax > end
+		});
+	}
+
+	// Deduplicate overlaps cleanly so bands never muddy each other
+	raw.sort(function(a, b) { return (b.prio - a.prio) || (a.w - b.w); });
+	var out = [];
+	for (var i = 0; i < raw.length; i++) {
+		var cand = raw[i];
+		var c1 = cand.x1, c2 = cand.x2;
+		var skip = false;
+		for (var j = 0; j < out.length; j++) {
+			var o = out[j];
+			if (c2 <= o.x1 || c1 >= o.x2) continue;
+			if (c1 >= o.x1 && c2 <= o.x2) { skip = true; break; }
+			if (c1 < o.x1 && c2 > o.x1 && c2 <= o.x2) c2 = o.x1;
+			else if (c1 >= o.x1 && c1 < o.x2 && c2 > o.x2) c1 = o.x2;
+		}
+		if (!skip && (c2 - c1) >= 4) {
+			out.push({
+				x1: c1, x2: c2, w: c2 - c1,
+				color: cand.color, label: cand.label,
+				clipL: cand.clipL, clipR: cand.clipR
+			});
+		}
+	}
+	out.sort(function(a, b) { return a.x1 - b.x1; });
+	return out;
+}
+
 function mkenvelopes(visible_range) //called from mkscale
 {
-	scale_ctx.clearRect(0,0,scale_ctx.canvas.width,22); //clear the upper part of the canvas (where filter envelopes reside)
-
-	scale_ctx.font = '500 13px "Google Sans", sans-serif';
-	scale_ctx.textBaseline = 'top';
-	scale_ctx.fillStyle = 'white';
-   scale_ctx.textAlign = "left";
-   scale_ctx.fillText('database: '+ dx.db_s[dx.db].split(' ')[0], 20, 7);
+	var sdpr = Math.min(window.devicePixelRatio || 1, 2);
+	scale_ctx.setTransform(sdpr, 0, 0, sdpr, 0, 0);
+	scale_ctx.clearRect(0, 0, window.innerWidth, 22); //clear the upper part of the canvas (where filter envelopes reside)
 
 	for (var i=0;i<demodulators.length;i++)
 	{
@@ -2049,7 +2146,10 @@ function mk_freq_scale()
 	g_range = get_visible_freq_range();
 	mkenvelopes(g_range);   // when scale changes we will always have to redraw filter envelopes, too
 
-	scale_ctx.clearRect(0,22,scale_ctx.canvas.width,scale_ctx.canvas.height-22);
+	var sdpr = Math.min(window.devicePixelRatio || 1, 2);
+	scale_ctx.setTransform(sdpr, 0, 0, sdpr, 0, 0);
+	scale_ctx.clearRect(0, 22, window.innerWidth, scale_canvas_h - 22);
+
 	scale_ctx.strokeStyle = "#fff";
 	scale_ctx.font = '600 13px "Google Sans", sans-serif';
 	scale_ctx.textBaseline = "top";
@@ -2060,6 +2160,7 @@ function mk_freq_scale()
 	var marker_hz = Math.ceil(g_range.start_offset / spacing.smallbw) * spacing.smallbw;
 	var marker_hz_offset = marker_hz + kiwi.freq_offset_Hz - kiwi.offset_frac;
    //console.log('mkfs z'+ zoom_level +' kiwi.freq_offset_kHz='+ kiwi.freq_offset_kHz +' offset_frac='+ kHz(kiwi.offset_frac) +' marker_hz='+ kHz(marker_hz) +'|'+ kHz(marker_hz_offset));
+	var tick_y0 = 22;
 	text_y_pos = 22+10 + (kiwi_isFirefox()? 3:0);
 	var text_to_draw;
 	
@@ -2086,15 +2187,15 @@ function mk_freq_scale()
       //console.log('mkfs marker_hz|HPLM|0?='+ kHz(marker_hz) +'|'+ kHz(marker_hz_offset) +' '+ kHz(spacing.params.hz_per_large_marker) +' '+ (marker_hz_offset % spacing.params.hz_per_large_marker) +' x='+ x);
 		if (x > window.innerWidth) break;
 		scale_ctx.beginPath();		
-		scale_ctx.moveTo(x, 22);
+		scale_ctx.moveTo(x, tick_y0);
 
 		if (marker_hz_offset % spacing.params.hz_per_large_marker == 0) {
 
 			//large marker
 			if (isUndefined(first_large)) var first_large = marker_hz; 
 			last_large = marker_hz;
-			scale_ctx.lineWidth = 3.5;
-			scale_ctx.lineTo(x,22+11);
+			scale_ctx.lineWidth = 2.5;
+			scale_ctx.lineTo(x, tick_y0 + 9);
 			ftext(marker_hz);
 			var text_measured = scale_ctx.measureText(text_to_draw);
 			scale_ctx.textAlign = "center";
@@ -2147,8 +2248,8 @@ function mk_freq_scale()
 		} else {
 		
 			//small marker
-			scale_ctx.lineWidth = 2;
-			scale_ctx.lineTo(x,22+8);
+			scale_ctx.lineWidth = 1.5;
+			scale_ctx.lineTo(x, tick_y0 + 5.5);
 		}
 		
 		marker_hz += spacing.smallbw;
@@ -2165,14 +2266,14 @@ function mk_freq_scale()
 		var x = scale_px_from_freq_offset(f, g_range);
 		ftext(f);
 		var w = scale_ctx.measureText(text_to_draw).width;
-		if (x+w/2 > 0) scale_ctx.fillText(text_to_draw, x, 22+10);
+		if (x+w/2 > 0) scale_ctx.fillText(text_to_draw, x, text_y_pos);
 
 		// on the right side
 		f = last_large + spacing.smallbw * spacing.ratio;
 		x = scale_px_from_freq_offset(f, g_range);
 		ftext(f);
 		w = scale_ctx.measureText(text_to_draw).width;
-		if (x-w/2 < window.innerWidth) scale_ctx.fillText(text_to_draw, x, 22+10);
+		if (x-w/2 < window.innerWidth) scale_ctx.fillText(text_to_draw, x, text_y_pos);
 	}
 }
 
@@ -2183,8 +2284,12 @@ var dx_car_w = dx_car_h = dx_car_border*2 + dx_car_size;
 
 function resize_scale(a)
 {
-	band_ctx.canvas.width  = window.innerWidth;
-	band_ctx.canvas.height = band_canvas_h;
+	var bdpr = Math.min(window.devicePixelRatio || 1, 2);
+	band_ctx.canvas.width  = Math.round(window.innerWidth * bdpr);
+	band_ctx.canvas.height = Math.round(band_canvas_h * bdpr);
+	band_ctx.canvas.style.width  = px(window.innerWidth);
+	band_ctx.canvas.style.height = px(band_canvas_h);
+	band_ctx.setTransform(bdpr, 0, 0, bdpr, 0, 0);
 
 	dx_div.style.width = px(window.innerWidth);
 
@@ -2213,8 +2318,12 @@ function resize_scale(a)
 	dx_ctx.fillStyle = "yellow";
 	dx_ctx.fill();
 
-	scale_ctx.canvas.width  = window.innerWidth;
-	scale_ctx.canvas.height = scale_canvas_h;
+	var sdpr = Math.min(window.devicePixelRatio || 1, 2);
+	scale_ctx.canvas.width  = Math.round(window.innerWidth * sdpr);
+	scale_ctx.canvas.height = Math.round(scale_canvas_h * sdpr);
+	scale_ctx.canvas.style.width  = px(window.innerWidth);
+	scale_ctx.canvas.style.height = px(scale_canvas_h);
+	scale_ctx.setTransform(sdpr, 0, 0, sdpr, 0, 0);
 	mkscale();
    dx_schedule_update();
 }
@@ -7306,7 +7415,7 @@ function bands_addl_info(isAdmin)
 		// If Kiwi has an offset, re-bias band bar min/max back to 0-30 MHz and set isOffset flag.
 		// This minimizes code changes elsewhere to handle offset mode.
 		var min = b1.min, max = b1.max;
-		if (offset_kHz && b1.min >= offset_kHz) {
+		if (offset_kHz && b1.max > offset_kHz) {
 		   min -= offset_kHz;
 		   max -= offset_kHz;
 		   b2.isOffset = true;
@@ -7418,48 +7527,37 @@ function find_band(freq)
 	return null;
 }
 
-	band_canvas_h = 30;
+	band_canvas_h = 20;
 	band_canvas_top = 0;
-		band_scale_h = 20;
-		band_scale_top = 5;
-			band_scale_text_top = 5;
+		band_scale_h = 16;
+		band_scale_top = 2;
+			band_scale_text_top = 2;
 	
-	dx_container_h = 80;
+	dx_container_h = 0;
 	dx_container_top = band_canvas_h;
 		dx_label_top = 5;
 		dx_sig_top = 70;
-		dx_line_h = dx_container_h - dx_label_top;
+		dx_line_h = 0;
 	
 	scale_canvas_h = 47;
-	scale_canvas_top = band_canvas_h + dx_container_h;
+	scale_canvas_top = band_canvas_h;
 	
-scale_container_h = band_canvas_h + dx_container_h + scale_canvas_h;
+scale_container_h = band_canvas_h + scale_canvas_h;
 
 function update_band_dx_layout()
 {
    var bc = w3_el('id-band-container');
-   if (!bc || !band_canvas || !dx_div) return;
-   var isMod = document.documentElement && document.documentElement.classList.contains('ui-modern');
-   var hasBands = !isMod && (owrx._bands_drawn > 0);
-   var hasDx = !isMod && (owrx._dx_drawn > 0);
+   if (!bc) return;
+   owrx._dx_drawn = 0;
+   if (band_canvas) band_canvas.style.display = 'block';
+   if (dx_div) { dx_div.style.display = 'none'; dx_div.style.height = '0px'; }
+   if (dx_canvas) dx_canvas.style.display = 'none';
 
-   var bh = hasBands ? band_canvas_h : 0;
-   var dh = hasDx ? dx_container_h : 0;
-   var tot = bh + dh;
-
-   band_canvas.style.display = hasBands ? '' : 'none';
-   dx_div.style.display = hasDx ? '' : 'none';
-   dx_div.style.top = px(bh);
-   dx_div.style.height = px(dh);
-   if (dx_canvas) {
-      dx_canvas.style.display = hasDx ? '' : 'none';
-      dx_canvas.style.top = px(bh + dh - dx_car_h + 2);
-   }
-
-   if (owrx._band_dx_h !== tot) {
-      owrx._band_dx_h = tot;
-      bc.style.height = px(tot);
-      bc.style.display = (tot > 0) ? '' : 'none';
+   // Fixed slim 20px band strip above scale — never jumps up/down on zoom!
+   if (owrx._band_dx_h !== band_canvas_h) {
+      owrx._band_dx_h = band_canvas_h;
+      bc.style.height = px(band_canvas_h);
+      bc.style.display = 'block';
       if (typeof resize_waterfall_container == 'function') {
          resize_waterfall_container(true);
       }
@@ -7468,88 +7566,82 @@ function update_band_dx_layout()
 
 function mk_bands_scale()
 {
-   //console.log('mk_bands_scale');
-	var r = g_range;
-	
-	// band bars & station labels
-	var tw = band_ctx.canvas.width;
-	var i, x, y = band_scale_top, w, h = band_scale_h, ty = y + band_scale_text_top;
-	var start = r.start;
-	var end = r.end;
-	var isMod = document.documentElement && document.documentElement.classList.contains('ui-modern');
-	var bgCol = 'White';
-	var txtCol = null;
-	if (isMod) {
-	   try {
-	      var cs = getComputedStyle(document.documentElement);
-	      bgCol = cs.getPropertyValue('--ui-bg-raised').trim() || '#11161d';
-	      txtCol = cs.getPropertyValue('--ui-text').trim() || '#f4f7fa';
-	   } catch (e) { bgCol = '#11161d'; txtCol = '#f4f7fa'; }
-	}
-	band_ctx.globalAlpha = 1;
-	band_ctx.fillStyle = bgCol;
-	band_ctx.fillRect(0,band_canvas_top, tw,band_canvas_h);
-	owrx._bands_drawn = 0;
-	var ITU_region = cfg.init.ITU_region + 1;    // cfg.init.ITU_region = 0:R1, 1:R2, 2:R3
+   if (!band_ctx || !g_range) { update_band_dx_layout(); return; }
+   var bdpr = Math.min(window.devicePixelRatio || 1, 2);
+   var cssW = window.innerWidth;
+   var cssH = band_canvas_h;
+   var needW = Math.round(cssW * bdpr), needH = Math.round(cssH * bdpr);
+   if (band_ctx.canvas.width !== needW || band_ctx.canvas.height !== needH) {
+      band_ctx.canvas.width = needW;
+      band_ctx.canvas.height = needH;
+      band_ctx.canvas.style.width = px(cssW);
+      band_ctx.canvas.style.height = px(cssH);
+   }
+   band_ctx.setTransform(bdpr, 0, 0, bdpr, 0, 0);
 
-   var _dxcfg = dx_cfg_db();
-   if (!_dxcfg) { update_band_dx_layout(); return; }
-   var _kiwi_bands = kiwi_bands_db(dx.INIT_BANDS_NO);
-	for (i = 0; i < _dxcfg.bands.length; i++) {
-		var b1 = _dxcfg.bands[i];
-		var b2 = _kiwi_bands[i];
+   var bgCol = '#14181e';
+   var isLight = document.documentElement && document.documentElement.getAttribute('data-ui-scheme') === 'light';
+   try {
+      var cs = getComputedStyle(document.documentElement);
+      bgCol = cs.getPropertyValue('--ui-bg-raised').trim() || cs.getPropertyValue('--ui-surface').trim() || bgCol;
+   } catch (e) {}
 
-		// filter bands based on offset mode
-		if (kiwi.isOffset) {
-		   if (!b2.isOffset) continue;
-		} else {
-		   if (b2.isOffset) continue;
-		}
+   band_ctx.globalAlpha = 1;
+   band_ctx.fillStyle = bgCol;
+   band_ctx.fillRect(0, 0, cssW, cssH);
 
-		if (!(b1.itu == kiwi.BAND_SCALE_ONLY || b1.itu == kiwi.ITU_ANY || b1.itu == ITU_region)) continue;
-		
-		var x1 = -1, x2;
-		var bmin = b2.minHz, bmax = b2.maxHz;
-		var min_inside = (bmin >= start && bmin <= end)? 1:0;
-		var max_inside = (bmax >= start && bmax <= end)? 1:0;
-		if (min_inside && max_inside) { x1 = bmin; x2 = bmax; } else
-		if (!min_inside && max_inside) { x1 = start; x2 = bmax; } else
-		if (min_inside && !max_inside) { x1 = bmin; x2 = end; } else
-		if (bmin < start && bmax > end) { x1 = start; x2 = end; }
+   var bands = scale_visible_bands(g_range);
+   owrx._bands_drawn = bands.length;
 
-		if (x1 == -1) continue;
- 
-      x = scale_px_from_freq(x1, g_range); var xx = scale_px_from_freq(x2, g_range);
-      w = xx - x;
-      if (w < 3) continue;
-      owrx._bands_drawn++;
+   if (bands.length) {
+      band_ctx.save();
+      band_ctx.font = '600 10.5px "Google Sans", sans-serif';
+      band_ctx.textBaseline = 'middle';
+      band_ctx.textAlign = 'center';
 
-      var svc = band_svc_lookup(b1.svc);
-      band_ctx.fillStyle = svc? svc.o.color : 'grey';
-      band_ctx.globalAlpha = isMod ? 0.28 : 0.2;
-      band_ctx.fillRect(x,y,w,h);
-      band_ctx.globalAlpha = 1;
+      for (var i = 0; i < bands.length; i++) {
+         var b = bands[i];
+         var gx1 = b.x1 + (b.clipL ? 0 : 1);
+         var gx2 = b.x2 - (b.clipR ? 0 : 1);
+         var gw = gx2 - gx1;
+         if (gw < 2) continue;
 
-      if (isMod && txtCol) band_ctx.fillStyle = txtCol;
-      band_ctx.font = isMod ? '600 11px "Google Sans", sans-serif' : 'bold 12px sans-serif';
-      band_ctx.textBaseline = "top";
-      var tx = x + w/2;
-      var txt = b2.longName;
-      var mt = band_ctx.measureText(txt);
-      if (w >= mt.width+4) {
-         ;     // long name fits in bar
-      } else {
-         txt = b1.name;
-         mt = band_ctx.measureText(txt);
-         if (w >= mt.width+4) {
-            ;  // short name fits in bar
-         } else {
-            txt = null;
+         // Sleek rounded color segment filling the 20px strip (y=2..18)
+         var py = 2, ph = cssH - 4, pr = Math.min(3, gw * 0.5);
+         band_ctx.beginPath();
+         band_ctx.moveTo(gx1 + pr, py);
+         band_ctx.lineTo(gx2 - pr, py);
+         band_ctx.quadraticCurveTo(gx2, py, gx2, py + pr);
+         band_ctx.lineTo(gx2, py + ph - pr);
+         band_ctx.quadraticCurveTo(gx2, py + ph, gx2 - pr, py + ph);
+         band_ctx.lineTo(gx1 + pr, py + ph);
+         band_ctx.quadraticCurveTo(gx1, py + ph, gx1, py + ph - pr);
+         band_ctx.lineTo(gx1, py + pr);
+         band_ctx.quadraticCurveTo(gx1, py, gx1 + pr, py);
+         band_ctx.closePath();
+
+         band_ctx.globalAlpha = isLight ? 0.22 : 0.26;
+         band_ctx.fillStyle = b.color;
+         band_ctx.fill();
+
+         // Crisp 2px accent base edge along bottom of segment
+         band_ctx.globalAlpha = 0.88;
+         band_ctx.fillRect(gx1 + pr * 0.4, py + ph - 2, Math.max(1, gw - pr * 0.8), 2);
+
+         // Band label centered neatly inside the colored segment
+         if (b.label) {
+            var tw = band_ctx.measureText(b.label).width;
+            if (gw >= tw + 10) {
+               band_ctx.globalAlpha = 0.96;
+               band_ctx.fillStyle = isLight ? '#111827' : '#f3f4f6';
+               band_ctx.fillText(b.label, gx1 + gw * 0.5, py + (ph - 1) * 0.5 + 0.5);
+            }
          }
       }
-      if (txt) band_ctx.fillText(txt, tx - mt.width/2, ty);
-	}
-	update_band_dx_layout();
+      band_ctx.restore();
+   }
+
+   update_band_dx_layout();
 }
 
 // reminder about how advanced features of RegExp work:
@@ -13071,6 +13163,7 @@ function owrx_msg_cb(param, ws)     // #msg-proc
 		            var target_base_kHz = (isFinite(old_rf_kHz) && old_rf_kHz >= new_off + 1 && old_rf_kHz <= new_off + span_kHz - 1)
 		               ? (old_rf_kHz - new_off)
 		               : (span_kHz * 0.5);
+		            try { bands_addl_info(0); mk_band_menu(); } catch(e) {}
 		            mkscale();
 		            try { resize_scale(); } catch(e) {}
 		            try { ext_tune(target_base_kHz, cur_mode, ext_zoom.CUR); } catch(e) {}
