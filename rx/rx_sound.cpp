@@ -122,6 +122,7 @@ static str_hashes_t snd_cmd_hashes[] = {
     { "SET wind", CMD_SND_WINDOW_FUNC },
     { "SET spc_", CMD_SPEC },
     { "SET rf_a", CMD_RF_ATTN },
+    { "SET soft", CMD_SOFT_CF },
     { 0 }
 };
 
@@ -255,7 +256,7 @@ void c2s_sound(void* param) {
 
     double frate = ext_update_get_sample_rateHz(rx_chan); // FIXME: do this in loop to get incremental changes
 // printf("### frate %f snd_rate %d\n", frate, snd_rate);
-#define ATTACK_TIMECONST .01 // attack time in seconds
+#define ATTACK_TIMECONST .004 // snappy S-meter response (4 ms)
     float sMeterAlpha = 1.0 - expf(-1.0 / ((float)frate * ATTACK_TIMECONST));
     float sMeterAvg_dB = 0, sMeter_dBm;
 

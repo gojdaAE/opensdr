@@ -180,6 +180,7 @@ struct RtlsdrState {
     std::vector<int> gains_tenth_db;
     int base_gain_tenth_db = 0;
     bool manual_gain = false;
+    double freq_offset_hz = 0.0;
 
     // Producer-consumer ring buffer
     std::vector<std::complex<float>> ring;
@@ -359,6 +360,7 @@ bool rtlsdr_bridge_start(const RtlsdrConfig& cfg, double* out_actual_sr_hz)
     g_rtl.rd.store(0);
     g_rtl.drops.store(0);
     g_rtl.dev = dev;
+    g_rtl.freq_offset_hz = cfg.freq_offset_hz;
     g_rtl.stopping.store(false);
     g_rtl.active.store(true);
 
@@ -467,4 +469,18 @@ void rtlsdr_bridge_set_attn(float attn_dB)
     int target = g_rtl.base_gain_tenth_db - static_cast<int>(std::llround(attn_dB * 10.0f));
     int g = pick_nearest_gain(g_rtl.gains_tenth_db, target);
     g_rtl.api.set_tuner_gain(g_rtl.dev, g);
+}
+
+bool rtlsdr_bridge_set_cf(double cf_hz)
+{
+    std::lock_guard<std::mutex> lk(g_rtl.life_mtx);
+    if (!g_rtl.active.load() || !g_rtl.dev || !g_rtl.api.set_center_freq) return false;
+    const double tuner_cf = cf_hz - g_rtl.freq_offset_hz;
+    if (tuner_cf < 100000.0 || tuner_cf > 2200000000.0) return false;
+    if (g_rtl.api.set_center_freq(g_rtl.dev, static_cast<uint32_t>(std::llround(tuner_cf))) != 0) {
+        return false;
+    }
+    printf("rtlsdr: live retuned RF CF -> %.3f kHz (tuner=%.3f kHz)\n", cf_hz / 1000.0, tuner_cf / 1000.0);
+    fflush(stdout);
+    return true;
 }

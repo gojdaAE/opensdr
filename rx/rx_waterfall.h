@@ -55,7 +55,11 @@ Boston, MA  02110-1301, USA.
 #define WF_C_NFFT   (WF_OUTPUT * WF_USING_HALF_FFT * WF_USING_HALF_CIC * WF_BETTER_LOOKING) // worst case FFT size needed
 #define WF_C_NSAMPS WF_C_NFFT
 
+#ifdef NATIVE_HARNESS
+#define WF_WIDTH 2048 // native 2048-px retina waterfall (zero 1024->1920 upscale blur)
+#else
 #define WF_WIDTH 1024 // width of waterfall display
+#endif
 
 struct iq_t {
     s2_t i, q;
@@ -155,7 +159,7 @@ struct wf_inst_t {
     int aper, aper_algo;
     float aper_param;
     int need_autoscale, done_autoscale, sent_autoscale, avg_clear, signal, noise;
-#define APER_PWR_LEN WF_OUTPUT
+#define APER_PWR_LEN WF_WIDTH
     float avg_pwr[APER_PWR_LEN];
     u4_t report_sec;
     int last_noise, last_signal;

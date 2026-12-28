@@ -37,3 +37,6 @@ uint64_t rtlsdr_bridge_drops();
 
 // Live gain / RF attenuator control from Web UI slider (0..31 dB).
 void rtlsdr_bridge_set_attn(float attn_dB);
+
+// Live RF center-frequency retune without restart (Hz).
+bool rtlsdr_bridge_set_cf(double cf_hz);

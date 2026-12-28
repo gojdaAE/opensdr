@@ -4115,6 +4115,18 @@ function snr_log_html()
                '<option value="30">30 days</option>' +
             '</select>',
             'Глубина хранения CSV (config/snr_logger.csv) для расчёта среднего профиля') +
+         soft_sdr_field('id-snr-log-location', 'City / Location (Sunrise/Sunset)',
+            '<div style="display:flex;gap:6px">' +
+               '<input id="id-snr-log-location" type="text" class="w3-input ui-input" value="" placeholder="Moscow / Yekaterinburg / London">' +
+               '<button type="button" class="w3-btn ui-button" style="white-space:nowrap" onclick="snr_log_geocode_city()">Find</button>' +
+            '</div>',
+            'Населённый пункт для автоподбора координат рассвета/заката (кнопка Find)') +
+         soft_sdr_field('id-snr-log-lat', 'Latitude / Longitude (°)',
+            '<div style="display:flex;gap:6px">' +
+               '<input id="id-snr-log-lat" type="number" step="0.0001" min="-90" max="90" class="w3-input ui-input" value="" placeholder="Lat (e.g. 55.7558)">' +
+               '<input id="id-snr-log-lon" type="number" step="0.0001" min="-180" max="180" class="w3-input ui-input" value="" placeholder="Lon (e.g. 37.6173)">' +
+            '</div>',
+            'Координаты приёмника для точного расчёта Sunrise/Sunset (если пусто — берутся RX_GPS / RX_QRA из Webpage)') +
       '</div>';
 
    var chart_body =
@@ -4229,6 +4241,9 @@ function snr_log_apply_cfg_ui(c)
    setV('id-snr-log-bw_hz', c.bw_hz);
    setV('id-snr-log-interval_sec', c.interval_sec);
    setV('id-snr-log-keep_days', c.keep_days);
+   setV('id-snr-log-location', c.location || '');
+   setV('id-snr-log-lat', (c.lat !== null && c.lat !== undefined) ? c.lat : '');
+   setV('id-snr-log-lon', (c.lon !== null && c.lon !== undefined) ? c.lon : '');
 
    var rt = w3_el('id-snr-log-runtime');
    if (rt) {
@@ -4236,7 +4251,7 @@ function snr_log_apply_cfg_ui(c)
          ? (c.in_band ? '<b style="color:#5ec98b">RUNNING</b>' : '<b style="color:#e2b86b">OUT OF BAND (' + Number(c.scale_lo_khz || 0).toFixed(1) + '–' + Number(c.scale_hi_khz || 0).toFixed(1) + ' kHz)</b>')
          : '<b style="color:#8b9bb0">DISABLED</b>';
       var live = c.in_band
-         ? (' · Live SNR <b>' + Number(c.cur_snr || 0).toFixed(1) + ' dB</b> (Sig ' + Number(c.cur_sig || -120).toFixed(1) + ' dBm)')
+         ? (' · Live SNR <b>' + Number(c.cur_snr || 0).toFixed(1) + ' dB</b> (Sig ' + Number(c.cur_sig || -120).toFixed(1) + ' / NF ' + Number(c.cur_noise || -120).toFixed(1) + ' dBm)')
          : '';
       rt.innerHTML = 'Status: ' + st_badge + ' · Target <b>' + kiwi_clean_html(c.label || '') + ' ' + Number(c.freq_khz || 0).toFixed(1) + ' kHz</b>' + live + ' · Logged points: <b>' + (c.count || 0) + '</b>';
    }
@@ -4270,9 +4285,69 @@ function snr_log_save()
       'freq_khz=' + (w3_el('id-snr-log-freq_khz') ? w3_el('id-snr-log-freq_khz').value : '4625'),
       'bw_hz=' + (w3_el('id-snr-log-bw_hz') ? w3_el('id-snr-log-bw_hz').value : '3000'),
       'interval_sec=' + (w3_el('id-snr-log-interval_sec') ? w3_el('id-snr-log-interval_sec').value : '60'),
-      'keep_days=' + (w3_el('id-snr-log-keep_days') ? w3_el('id-snr-log-keep_days').value : '7')
+      'keep_days=' + (w3_el('id-snr-log-keep_days') ? w3_el('id-snr-log-keep_days').value : '7'),
+      'location=' + (w3_el('id-snr-log-location') ? w3_el('id-snr-log-location').value : ''),
+      'lat=' + (w3_el('id-snr-log-lat') ? w3_el('id-snr-log-lat').value : ''),
+      'lon=' + (w3_el('id-snr-log-lon') ? w3_el('id-snr-log-lon').value : '')
    ];
    ext_send('ADM snr_log_save=' + encodeURIComponent(pairs.join('\n')));
+}
+
+function snr_log_geocode_city()
+{
+   var inp = w3_el('id-snr-log-location');
+   var st = w3_el('id-snr-log-status');
+   var q = inp ? String(inp.value || '').trim() : '';
+   if (!q) {
+      if (st) st.innerHTML = '<span class="w3-text-yellow">Введите название города (напр. Москва, Екатеринбург, London).</span>';
+      return;
+   }
+   if (st) st.textContent = 'Ищем координаты для "' + q + '"...';
+   fetch('https://geocoding-api.open-meteo.com/v1/search?name=' + encodeURIComponent(q) + '&count=1&language=ru&format=json')
+      .then(function(r) { return r.json(); })
+      .then(function(d) {
+         if (d && d.results && d.results.length > 0) {
+            var r0 = d.results[0];
+            var latEl = w3_el('id-snr-log-lat');
+            var lonEl = w3_el('id-snr-log-lon');
+            if (latEl) latEl.value = Number(r0.latitude).toFixed(4);
+            if (lonEl) lonEl.value = Number(r0.longitude).toFixed(4);
+            if (inp) inp.value = r0.name + (r0.country_code ? (', ' + r0.country_code) : '');
+            if (st) st.innerHTML = '<span class="w3-text-green">Найдено: ' + kiwi_clean_html(r0.name + (r0.country ? (', ' + r0.country) : '')) + ' (' + Number(r0.latitude).toFixed(4) + ', ' + Number(r0.longitude).toFixed(4) + '). Нажмите Save &amp; Apply.</span>';
+            snr_log_state.cfg.lat = Number(r0.latitude);
+            snr_log_state.cfg.lon = Number(r0.longitude);
+            snr_log_state.cfg.location = inp ? inp.value : q;
+            snr_log_draw();
+         } else if (st) {
+            st.innerHTML = '<span class="w3-text-red">Населённый пункт не найден. Введите Lat/Lon вручную.</span>';
+         }
+      })
+      .catch(function() {
+         if (st) st.innerHTML = '<span class="w3-text-red">Нет доступа к геокодеру — введите Lat и Lon вручную.</span>';
+      });
+}
+
+function snr_log_resolve_latlon(c)
+{
+   if (c && c.lat !== null && c.lat !== undefined && c.lon !== null && c.lon !== undefined &&
+       isFinite(Number(c.lat)) && isFinite(Number(c.lon)) &&
+       Math.abs(Number(c.lat)) <= 90 && Math.abs(Number(c.lon)) <= 180) {
+      return { lat: Number(c.lat), lon: Number(c.lon), src: c.location || (Number(c.lat).toFixed(2) + ', ' + Number(c.lon).toFixed(2)) };
+   }
+   if (typeof cfg !== 'undefined' && cfg && cfg.index_html_params) {
+      var gps = cfg.index_html_params.RX_GPS || '';
+      var m = String(gps).match(/(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)/);
+      if (m) {
+         var la = parseFloat(m[1]), lo = parseFloat(m[2]);
+         if (isFinite(la) && isFinite(lo) && Math.abs(la) <= 90 && Math.abs(lo) <= 180 && (la !== 0 || lo !== 0)) {
+            return { lat: la, lon: lo, src: 'RX_GPS' };
+         }
+      }
+      var qra = cfg.index_html_params.RX_QRA || '';
+      var ll = snr_log_grid_to_latlon(qra);
+      if (ll) return { lat: ll.lat, lon: ll.lon, src: qra };
+   }
+   return null;
 }
 
 function snr_log_sample_now()
@@ -4401,7 +4476,9 @@ function snr_log_render_to_canvas(cv, cssW, cssH, dpr, interactive)
 
    ct.fillStyle = '#8b9eb3';
    ct.font = '600 12px ' + mono;
-   var subTitle = ((c.label || 'TARGET').toUpperCase()) + ' (' + Number(c.freq_khz || 0).toFixed(1) + ' kHz, BW ' + (c.bw_hz || 3000) + ' Hz) ' + (isSnr ? 'SNR' : 'SIGNAL');
+   var resolvedLoc = snr_log_resolve_latlon(c);
+   var locTxt = resolvedLoc ? ('  •  ' + resolvedLoc.src) : '';
+   var subTitle = ((c.label || 'TARGET').toUpperCase()) + ' (' + Number(c.freq_khz || 0).toFixed(1) + ' kHz, BW ' + (c.bw_hz || 3000) + ' Hz) ' + (isSnr ? 'SNR' : 'SIGNAL / NOISE') + locTxt;
    ct.fillText(subTitle, padL - 22, 40);
 
    // Y axis header label
@@ -4436,9 +4513,12 @@ function snr_log_render_to_canvas(cv, cssW, cssH, dpr, interactive)
       if (snr_log_state.show_avg) leg.push({ label: keepD + '-DAY AVG', color: '#8ab4f8', w: 2.2 });
       if (snr_log_state.show_today) leg.push({ label: 'TODAY', color: '#5ec98b', w: 1.8 });
       if (snr_log_state.show_yesterday) leg.push({ label: 'YESTERDAY', color: '#9e9251', w: 1.4 });
+      if (!isSnr) leg.push({ label: 'NOISE FLOOR', color: '#d99b43', w: 1.5 });
       drawLegend(leg);
    } else {
-      drawLegend([{ label: isSnr ? 'SNR dB' : 'SIGNAL dBm', color: '#5ec98b', w: 1.8 }]);
+      var tleg = [{ label: isSnr ? 'SNR dB' : 'SIGNAL dBm', color: '#5ec98b', w: 1.8 }];
+      if (!isSnr) tleg.push({ label: 'NOISE FLOOR', color: '#d99b43', w: 1.5 });
+      drawLegend(tleg);
    }
 
    // Compute Y scale
@@ -4450,6 +4530,11 @@ function snr_log_render_to_canvas(cv, cssW, cssH, dpr, interactive)
          var v = pts[i][valIdx];
          if (v < lo) lo = v;
          if (v > hi) hi = v;
+         if (!isSnr && pts[i].length > 3) {
+            var nv = pts[i][3];
+            if (nv < lo) lo = nv;
+            if (nv > hi) hi = nv;
+         }
       }
       if (isSnr) {
          yMin = 0;
@@ -4536,13 +4621,17 @@ function snr_log_render_to_canvas(cv, cssW, cssH, dpr, interactive)
       };
 
       if (snr_log_state.show_sun) {
-         var qra = (typeof cfg !== 'undefined' && cfg.index_html_params && cfg.index_html_params.RX_QRA) ? cfg.index_html_params.RX_QRA : '';
-         var ll = snr_log_grid_to_latlon(qra);
+         var ll = snr_log_resolve_latlon(c);
          if (ll) {
             var sun = snr_log_calc_sun_utc(ll.lat, ll.lon, nowDate);
             if (sun) {
-               drawVMarker(sun.sunrise_h / 24.0, '#d99b43', 'SUNRISE', false);
-               drawVMarker(sun.sunset_h / 24.0, '#7aa2f7', 'SUNSET', false);
+               var fmtH = function(h) {
+                  var m = Math.round(h * 60) % 1440;
+                  var hh = Math.floor(m / 60), mm = m % 60;
+                  return (hh < 10 ? '0' : '') + hh + ':' + (mm < 10 ? '0' : '') + mm + 'z';
+               };
+               drawVMarker(sun.sunrise_h / 24.0, '#d99b43', 'SUNRISE ' + fmtH(sun.sunrise_h), (sun.sunrise_h / 24.0) > 0.85);
+               drawVMarker(sun.sunset_h / 24.0, '#7aa2f7', 'SUNSET ' + fmtH(sun.sunset_h), (sun.sunset_h / 24.0) > 0.85);
             }
          }
       }
@@ -4555,12 +4644,14 @@ function snr_log_render_to_canvas(cv, cssW, cssH, dpr, interactive)
       var todaySum = new Float64Array(nSlots), todayCnt = new Int32Array(nSlots);
       var yestSum  = new Float64Array(nSlots), yestCnt  = new Int32Array(nSlots);
       var allSum   = new Float64Array(nSlots), allCnt   = new Int32Array(nSlots);
+      var nfSum    = new Float64Array(nSlots), nfCnt    = new Int32Array(nSlots);
 
       for (var i = 0; i < pts.length; i++) {
          var ts = pts[i][0], val = pts[i][valIdx];
          var secOfDay = ((ts % 86400) + 86400) % 86400;
          var sl = Math.min(nSlots - 1, Math.floor(secOfDay / slotSec));
          allSum[sl] += val; allCnt[sl]++;
+         if (pts[i].length > 3) { nfSum[sl] += pts[i][3]; nfCnt[sl]++; }
          if (ts >= todayStart && ts < todayStart + 86400) {
             todaySum[sl] += val; todayCnt[sl]++;
          } else if (ts >= yestStart && ts < todayStart) {
@@ -4576,13 +4667,15 @@ function snr_log_render_to_canvas(cv, cssW, cssH, dpr, interactive)
 
       var sToday = snr_log_smooth_arr(toSeries(todaySum, todayCnt), smooth);
       var sYest  = snr_log_smooth_arr(toSeries(yestSum, yestCnt), smooth);
-      // Average line gets gentle smoothing when raw (like reference), or user's chosen smoothing
       var sAvg   = snr_log_smooth_arr(toSeries(allSum, allCnt), Math.max(smooth, 7));
+      var sNf    = snr_log_smooth_arr(toSeries(nfSum, nfCnt), Math.max(smooth, 5));
 
-      var drawSeries = function(arr, color, width) {
+      var drawSeries = function(arr, color, width, dashed) {
+         ct.save();
          ct.strokeStyle = color;
          ct.lineWidth = width;
          ct.lineJoin = 'round';
+         if (dashed) ct.setLineDash([5, 3]);
          var open = false;
          var lastSlot = -999;
          ct.beginPath();
@@ -4600,11 +4693,13 @@ function snr_log_render_to_canvas(cv, cssW, cssH, dpr, interactive)
             lastSlot = i;
          }
          ct.stroke();
+         ct.restore();
       };
 
-      if (snr_log_state.show_yesterday) drawSeries(sYest, 'rgba(165, 148, 82, 0.72)', 1.2);
-      if (snr_log_state.show_today)     drawSeries(sToday, '#66cc92', 1.6);
-      if (snr_log_state.show_avg)       drawSeries(sAvg, '#8ab4f8', 2.2);
+      if (!isSnr)                       drawSeries(sNf, '#d99b43', 1.4, true);
+      if (snr_log_state.show_yesterday) drawSeries(sYest, 'rgba(165, 148, 82, 0.72)', 1.2, false);
+      if (snr_log_state.show_today)     drawSeries(sToday, '#66cc92', 1.6, false);
+      if (snr_log_state.show_avg)       drawSeries(sAvg, '#8ab4f8', 2.2, false);
 
       // Interactive hover readout
       if (interactive && snr_log_state.hover_x >= padL && snr_log_state.hover_x <= padL + plotW) {
@@ -4625,7 +4720,8 @@ function snr_log_render_to_canvas(cv, cssW, cssH, dpr, interactive)
          hoverText = '<b>' + tstr + '</b>' +
             (sToday[hsl] !== null ? ('<br><span style="color:#66cc92">Today: ' + sToday[hsl].toFixed(1) + u + '</span>') : '') +
             (sYest[hsl]  !== null ? ('<br><span style="color:#b5a75c">Yesterday: ' + sYest[hsl].toFixed(1) + u + '</span>') : '') +
-            (sAvg[hsl]   !== null ? ('<br><span style="color:#8ab4f8">' + keepD + 'd Avg: ' + sAvg[hsl].toFixed(1) + u + '</span>') : '');
+            (sAvg[hsl]   !== null ? ('<br><span style="color:#8ab4f8">' + keepD + 'd Avg: ' + sAvg[hsl].toFixed(1) + u + '</span>') : '') +
+            (sNf[hsl]    !== null ? ('<br><span style="color:#d99b43">Noise Floor: ' + sNf[hsl].toFixed(1) + ' dBm</span>') : '');
       }
    } else {
       // Continuous timeline: 6h / 24h / 7d
@@ -4658,6 +4754,26 @@ function snr_log_render_to_canvas(cv, cssW, cssH, dpr, interactive)
       }
 
       if (sub.length > 0) {
+         if (!isSnr) {
+            var rawNf = sub.map(function(p) { return p.length > 3 ? p[3] : null; });
+            var smNf = snr_log_smooth_arr(rawNf, smooth);
+            ct.save();
+            ct.strokeStyle = '#d99b43';
+            ct.lineWidth = 1.4;
+            ct.setLineDash([5, 3]);
+            ct.beginPath();
+            var nfOpen = false;
+            for (var i = 0; i < sub.length; i++) {
+               if (smNf[i] === null) { nfOpen = false; continue; }
+               var x = padL + ((sub[i][0] - tStart) / spanSec) * plotW;
+               var y = valToY(smNf[i]);
+               if (!nfOpen || (i > 0 && (sub[i][0] - sub[i - 1][0]) > iv * 4)) { ct.moveTo(x, y); nfOpen = true; }
+               else ct.lineTo(x, y);
+            }
+            ct.stroke();
+            ct.restore();
+         }
+
          var rawV = sub.map(function(p) { return p[valIdx]; });
          var smV = snr_log_smooth_arr(rawV, smooth);
          ct.strokeStyle = '#66cc92';
@@ -4682,7 +4798,8 @@ function snr_log_render_to_canvas(cv, cssW, cssH, dpr, interactive)
             ct.strokeStyle = 'rgba(255,255,255,0.25)';
             ct.beginPath(); ct.moveTo(hx, padT); ct.lineTo(hx, padT + plotH); ct.stroke();
             var dt = new Date(sub[best][0] * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
-            hoverText = '<b>' + dt + '</b><br><span style="color:#66cc92">SNR: ' + sub[best][1].toFixed(1) + ' dB</span><br><span style="color:#8ab4f8">Sig: ' + sub[best][2].toFixed(1) + ' dBm</span>';
+            hoverText = '<b>' + dt + '</b><br><span style="color:#66cc92">SNR: ' + sub[best][1].toFixed(1) + ' dB</span><br><span style="color:#8ab4f8">Sig: ' + sub[best][2].toFixed(1) + ' dBm</span>' +
+               (sub[best].length > 3 ? ('<br><span style="color:#d99b43">NF: ' + sub[best][3].toFixed(1) + ' dBm</span>') : '');
          }
       }
    }

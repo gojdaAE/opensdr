@@ -44,3 +44,6 @@ void sdrplay_bridge_poll_events();
 
 // Live gain / RF attenuator control from Web UI slider (0..31 dB).
 void sdrplay_bridge_set_attn(float attn_dB);
+
+// Live RF center-frequency retune without restart (Hz).
+bool sdrplay_bridge_set_cf(double cf_hz);

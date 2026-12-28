@@ -295,6 +295,35 @@ void rx_sound_cmd(conn_t* conn, double frate, int n, char* cmd) {
         }
         break;
 
+    case CMD_SOFT_CF:
+#ifdef NATIVE_HARNESS
+        {
+            double req_cf_khz = 0.0;
+            if (sscanf(cmd, "SET soft_cf=%lf", &req_cf_khz) == 1) {
+                bool deny = false;
+                ext_auth_e auth = ext_auth(rx_chan);
+                int allow = cfg_int("rf_attn_allow", NULL, CFG_REQUIRED);
+                if (allow == RF_ATTN_ALLOW_LOCAL_ONLY && auth != AUTH_LOCAL) deny = true;
+                if (allow == RF_ATTN_ALLOW_LOCAL_OR_PASSWORD_ONLY && auth == AUTH_USER) deny = true;
+                clprintf(conn, "soft_cf SET %.3f kHz auth|allow|deny=%d|%d|%d\n", req_cf_khz, auth, allow, deny);
+
+                if (deny) {
+                    send_msg(conn, false, "MSG soft_cf_deny=1");
+                }
+                else if (!fpga_soft_sdr_can_set_cf()) {
+                    send_msg(conn, false, "MSG soft_cf_deny=2");
+                }
+                else if (!fpga_soft_sdr_set_cf_live(req_cf_khz * 1000.0, true)) {
+                    send_msg(conn, false, "MSG soft_cf_deny=3");
+                }
+                did_cmd = true;
+            }
+        }
+#else
+        did_cmd = true;
+#endif
+        break;
+
     case CMD_SND_WINDOW_FUNC:
         if (sscanf(cmd, "SET window_func=%d", &n) == 1) {
             if (n < 0 || n >= N_SND_WINF) n = 0;

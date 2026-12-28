@@ -487,7 +487,7 @@ endif()
 
 # OpenSDR semantic version (encoded monotonically as maj, min*100+patch for update comparison)
 set(OPENSDR_VERSION_MAJ 1)
-set(OPENSDR_VERSION_MIN 2)
+set(OPENSDR_VERSION_MIN 3)
 set(OPENSDR_VERSION_PATCH 0)
 math(EXPR OPENSDR_VERSION_ENCODED_MIN "${OPENSDR_VERSION_MIN} * 100 + ${OPENSDR_VERSION_PATCH}")
 

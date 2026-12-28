@@ -74,7 +74,6 @@ function config_html()
 	var mode_menu_idx = w3_array_el_seq(kiwi.mode_menu, init_mode);
 	console.log('config_html init_mode='+ init_mode +' mode_menu_idx='+ mode_menu_idx);
 	var init_colormap = ext_get_cfg_param('init.colormap', 0);
-	var init_aperture = ext_get_cfg_param('init.aperture', 1);
 	var init_AM_BCB_chan = ext_get_cfg_param('init.AM_BCB_chan', 0);
 	var init_rf_attn = ext_get_cfg_param('init.rf_attn', 0);
 	var init_ITU_region = ext_get_cfg_param('init.ITU_region', 0);
@@ -87,7 +86,6 @@ function config_html()
 			w3_inline('/w3-halign-space-around/w3-center',
 				w3_select('', 'Mode', '', 'init.mode', mode_menu_idx, kiwi.mode_menu, 'config_mode_cb'),
 				w3_select('', 'Colormap', '', 'init.colormap', init_colormap, kiwi.cmap_s, 'admin_select_cb'),
-				w3_select('', 'Aperture', '', 'init.aperture', init_aperture, kiwi.aper_s, 'config_aperture_cb'),
             w3_div('w3-center w3-tspace-8',
                w3_select('w3-width-auto', 'MW chan', '', 'init.AM_BCB_chan', init_AM_BCB_chan, AM_BCB_chan_i, 'admin_select_cb')
             )
@@ -97,14 +95,10 @@ function config_html()
 
 		w3_third('w3-text-teal', 'w3-container',
 		   w3_div('',
-            w3_input_get('id-wf-show-min//', 'Waterfall min (dBFS, fully zoomed-out)', 'init.min_dB', 'config_wfmin_cb'),
-            w3_slider_get_param('id-wf-show-floor//', 'Waterfall floor', 'init.floor_dB', -30, 0, 1,
-               'config_waterfall_offset_cb')
+            w3_input_get('id-wf-show-min//', 'Waterfall min (dBFS, fully zoomed-out)', 'init.min_dB', 'config_wfmin_cb')
          ),
 		   w3_div('',
-            w3_input_get('id-wf-show-max//', 'Waterfall max (dBFS)', 'init.max_dB', 'config_wfmax_cb'),
-            w3_slider_get_param('id-wf-show-ceil//', 'Waterfall ceil', 'init.ceil_dB', 0, 30, 1,
-               'config_waterfall_offset_cb')
+            w3_input_get('id-wf-show-max//', 'Waterfall max (dBFS)', 'init.max_dB', 'config_wfmax_cb')
          ),
 			w3_slider_get_param('', 'Zoom', 'init.zoom', 0, 14, 1, 'config_zoom_cb')
 		) +
@@ -386,10 +380,8 @@ function config_focus()
 
 function config_wf_show()
 {
-   w3_hide2('id-wf-show-min', cfg.init.aperture != 0);
-   w3_hide2('id-wf-show-max', cfg.init.aperture != 0);
-   w3_hide2('id-wf-show-floor', cfg.init.aperture != 1);
-   w3_hide2('id-wf-show-ceil', cfg.init.aperture != 1);
+   w3_hide2('id-wf-show-min', false);
+   w3_hide2('id-wf-show-max', false);
 }
 
 function config_aperture_cb(path, idx, first)

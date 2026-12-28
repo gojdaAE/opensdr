@@ -187,6 +187,7 @@ function S_meter_push_sample(dbm)
       ema: S_meter.ema_val,
       snr: snrVal,
       ema_snr: S_meter.ema_snr,
+      nf: (pbMin !== null) ? pbMin : S_meter.floor_dbm,
       pb_min: pbMin,
       pb_max: pbMax,
       ev: S_meter.pending_event
@@ -271,6 +272,11 @@ function S_meter_redraw()
             var dv = samples[i].dbm;
             if (dv < lo) lo = dv;
             if (dv > hi) hi = dv;
+            var nfv = samples[i].nf;
+            if (nfv !== undefined && nfv !== null && isFinite(nfv)) {
+               if (nfv < lo) lo = nfv;
+               if (nfv > hi) hi = nfv;
+            }
          }
          yMin = Math.floor((lo - 8) / 10) * 10;
          yMax = Math.ceil((hi + 8) / 10) * 10;
@@ -430,6 +436,44 @@ function S_meter_redraw()
          ct.stroke();
       }
 
+      // Separate Noise Floor line in dBm mode
+      if (!isSnr && visCount > 1) {
+         ct.save();
+         ct.beginPath();
+         var nfStarted = false;
+         for (var i = 0; i < visCount; i++) {
+            var nfv = samples[startIdx + i].nf;
+            if (nfv === undefined || nfv === null || !isFinite(nfv)) { nfStarted = false; continue; }
+            var x = xOffset + i;
+            var y = valToY(nfv);
+            if (!nfStarted) { ct.moveTo(x, y); nfStarted = true; }
+            else ct.lineTo(x, y);
+         }
+         ct.strokeStyle = cWarn;
+         ct.lineWidth = 1.5;
+         ct.setLineDash([5, 3]);
+         ct.stroke();
+         ct.restore();
+
+         // Compact legend pill in top-left of plot
+         ct.save();
+         ct.font = '600 9.5px "Google Sans Code", ui-monospace, Consolas, monospace';
+         ct.textBaseline = 'top';
+         ct.textAlign = 'left';
+         var lx = padL + 6, ly = padT + 4;
+         ct.fillStyle = cOk; ct.fillRect(lx, ly + 4, 10, 2);
+         ct.fillStyle = cMuted; ct.fillText('SIG', lx + 13, ly);
+         lx += 42;
+         if (S_meter.averaging) {
+            ct.fillStyle = cAcc; ct.fillRect(lx, ly + 4, 10, 2);
+            ct.fillStyle = cMuted; ct.fillText('AVG', lx + 13, ly);
+            lx += 42;
+         }
+         ct.fillStyle = cWarn; ct.fillRect(lx, ly + 4, 10, 2);
+         ct.fillStyle = cWarn; ct.fillText('NOISE FLOOR', lx + 13, ly);
+         ct.restore();
+      }
+
       // Update live header readout
       var latest = samples[n - 1];
       var mn = 999, mx = -999, sm = 0;
@@ -482,7 +526,7 @@ function S_meter_controls_setup()
             w3_div('id-S_meter-info w3-medium w3-text-aqua', '<b>S-meter / SNR graph</b>'),
             w3_inline('w3-halign-space-between/',
                w3_select_get_param('w3-text-red w3-update', 'Mode', '', 'S_meter.metric_i', S_meter.metric_s, 'S_meter_metric_cb', S_meter.metric_i),
-               w3_select_get_param('w3-text-red w3-update', 'Range', '', 'S_meter.range_i', S_meter.range_s, 'S_meter_range_select_cb', S_meter.range_i),
+               w3_select('w3-text-red w3-update', 'Range', '', 'S_meter.range_i', S_meter.range_i, S_meter.range_s, 'S_meter_range_select_cb'),
                w3_select_get_param('w3-text-red w3-update', 'Marker', '', 'S_meter.marker_i', S_meter.marker_s, 'S_meter_marker_select_cb', S_meter.marker_i)
             ),
             w3_div('id-S_meter-scale-sliders',

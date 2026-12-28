@@ -160,7 +160,8 @@ enum snd_cmd_key_e {
     CMD_SAM_PLL,
     CMD_SND_WINDOW_FUNC,
     CMD_SPEC,
-    CMD_RF_ATTN
+    CMD_RF_ATTN,
+    CMD_SOFT_CF
 };
 
 bool specAF_FFT(int rx_chan, int instance, int flags, int ratio, int ns_out, TYPECPX* samps);

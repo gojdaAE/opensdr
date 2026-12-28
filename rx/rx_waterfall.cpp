@@ -235,6 +235,10 @@ void c2s_waterfall_setup(void* param) {
 
 
     send_msg(conn, SM_WF_DEBUG, "MSG freq_offset=%.3f", freq_offset_kHz);
+#ifdef NATIVE_HARNESS
+    send_msg(conn, SM_WF_DEBUG, "MSG soft_cf=%.3f soft_cf_en=%d",
+             fpga_soft_sdr_active_cf_hz() / 1000.0, fpga_soft_sdr_can_set_cf() ? 1 : 0);
+#endif
     send_msg(conn, SM_WF_DEBUG, "MSG center_freq=%d bandwidth=%d rx_bw_max=%d adc_clk_nom=%.0f",
              (int)ui_srate / 2, (int)ui_srate, (int)round(ui_real_srate), ADC_CLOCK_NOM);
     send_msg(conn, SM_WF_DEBUG, "MSG kiwi_up=1 rx_chan=%d", rx_chan); // rx_chan needed by extint_send_extlist() on js side
@@ -243,8 +247,8 @@ void c2s_waterfall_setup(void* param) {
     // If not wanting a wf (!conn->isWF_conn) send wf_chans=0 to force audio FFT to be used.
     // But need to send actual value via wf_chans_real for use elsewhere.
     int fmax = wf_effective_max_fps();
-    send_msg(conn, SM_WF_DEBUG, "MSG wf_fft_size=1024 wf_fps=%d wf_fps_max=%d zoom_min=%d zoom_max=%d rx_chans=%d wf_chans=%d wf_chans_real=%d wf_cal=%d wf_setup",
-             fmax, fmax, wf_min_zoom(), MAX_ZOOM, rx_chans, conn->isWF_conn ? wf_chans : 0, wf_chans, waterfall_cal);
+    send_msg(conn, SM_WF_DEBUG, "MSG wf_fft_size=%d wf_fps=%d wf_fps_max=%d zoom_min=%d zoom_max=%d rx_chans=%d wf_chans=%d wf_chans_real=%d wf_cal=%d wf_setup",
+             WF_WIDTH, fmax, fmax, wf_min_zoom(), MAX_ZOOM, rx_chans, conn->isWF_conn ? wf_chans : 0, wf_chans, waterfall_cal);
 
     dx_last_community_download();
 }
@@ -273,13 +277,21 @@ void c2s_waterfall(void* param) {
     u4_t dx_update_seq = 0;
     int wf_cal = waterfall_cal;
     int wf_max_fps = wf_effective_max_fps();
+#ifdef NATIVE_HARNESS
+    uint32_t wf_cf_seq = fpga_soft_sdr_cf_seq();
+#endif
 
     wf = &WF_SHMEM->wf_inst[rx_chan];
     memset(wf, 0, sizeof(wf_inst_t));
     memset(&wf_excl[rx_chan], 0, sizeof(wf_excl_t));
     wf->conn = conn;
     wf->rx_chan = rx_chan;
+#ifdef NATIVE_HARNESS
+    wf->compression = false; // lossless 8-bit 1-dB pixels (no 4-bit ADPCM slope-overload smear)
+    wf->window_func = WINF_WF_BLACKMAN_HARRIS; // never Hanning on the fallback path
+#else
     wf->compression = true;
+#endif
     wf->isWF = (rx_chan < wf_chans && conn->isWF_conn);
     wf->isFFT = !wf->isWF;
     wf->mark = timer_ms();
@@ -860,6 +872,21 @@ void c2s_waterfall(void* param) {
             send_msg(conn, false, "MSG wf_fps=%d", wf_get_fps(wf->speed));
         }
 
+#ifdef NATIVE_HARNESS
+        // forward live CF retune to all connected clients without restart or page reload
+        {
+            uint32_t cur_cf_seq = fpga_soft_sdr_cf_seq();
+            if (cur_cf_seq != wf_cf_seq) {
+                wf_cf_seq = cur_cf_seq;
+                send_msg(conn, false, "MSG freq_offset=%.3f", freq_offset_kHz);
+                send_msg(conn, false, "MSG center_freq=%d bandwidth=%d rx_bw_max=%d adc_clk_nom=%.0f",
+                         (int)ui_srate / 2, (int)ui_srate, (int)round(ui_real_srate), ADC_CLOCK_NOM);
+                send_msg(conn, false, "MSG soft_cf=%.3f soft_cf_en=%d",
+                         fpga_soft_sdr_active_cf_hz() / 1000.0, fpga_soft_sdr_can_set_cf() ? 1 : 0);
+            }
+        }
+#endif
+
         if (new_scale_mask) {
             // FIXME: Is this right? Why is this so strange?
             float fft_scale;
@@ -949,11 +976,10 @@ static void sample_wf(int rx_chan) {
     {
         bool need_nb = (wf->nb_enable[NB_CLICK] || (wf->nb_enable[NB_BLANKER] && wf->nb_enable[NB_WF]));
         if (!need_nb) {
-            int n_bins = (wf->interp == WF_DROP || !wf->fft_used_limit) ? wf->fft_used : wf->fft_used_limit;
             float disp_fs = ui_srate / (1 << wf->zoom);
             float df_px = disp_fs / (float)WF_WIDTH;
             use_shared_pwr = fpga_read_wf_pwr(rx_chan, wf->zoom, wf->decim, wf->i_offset,
-                                              wf->conn->adc_clock_corrected, n_bins, disp_fs, df_px,
+                                              wf->conn->adc_clock_corrected, WF_WIDTH, disp_fs, df_px,
                                               (int)wf->interp, cur_fps, shared_pwr);
         }
     }
@@ -1344,7 +1370,11 @@ static void compute_frame(int rx_chan, const float* ext_pwr) {
         }
     }
     else {
+#ifdef NATIVE_HARNESS
+        bool no_cic_comp = true; // software DDC has no FPGA CIC droop to compensate
+#else
         bool no_cic_comp = (wf->overlapped_sampling || !wf->cic_comp);
+#endif
         for (i = bin_dc_offset; i < wf->fft_used_limit; i++) {
             float re, im;
             if (no_cic_comp) {
@@ -1413,7 +1443,19 @@ static void compute_frame(int rx_chan, const float* ext_pwr) {
     }
 #endif
 
-    if (wf->fft_used >= wf->plot_width) {
+    if (ext_pwr) {
+        // Direct 1024-pixel power array from shared per-zoom Welch FFT (zero WF_DROP bin loss!)
+        for (i = 0; i < WF_WIDTH; i++) {
+            int src_i = kiwi.spectral_inversion ? (WF_WIDTH - 1 - i) : i;
+            p = ext_pwr[src_i];
+            dB = fast_10log10f(p * wf->fft_scale[i] + 1e-30F) + wf->fft_offset;
+            if (dB > 0) dB = 0;
+            if (dB < -200.0) dB = -200.0;
+            dB--;
+            *bp++ = (u1_t)(int)dB;
+        }
+    }
+    else if (wf->fft_used >= wf->plot_width) {
         // FFT >= plot
 
         if (wf->interp == WF_DROP) {

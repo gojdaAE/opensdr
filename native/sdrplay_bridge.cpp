@@ -39,6 +39,7 @@ bool sdrplay_bridge_is_active() { return false; }
 bool sdrplay_bridge_read(std::complex<float>*, int, int) { return false; }
 void sdrplay_bridge_poll_events() {}
 void sdrplay_bridge_set_attn(float) {}
+bool sdrplay_bridge_set_cf(double) { return false; }
 
 #else
 
@@ -174,10 +175,19 @@ struct SdrplayState {
     sdrplay_api_DeviceT dev{};
     sdrplay_api_DeviceParamsT* params = nullptr;
     int base_lna = 2;
+    int target_lna = 2;
+    int target_if_gr = 40;
+    bool agc_enable = true;
+    int agc_setpoint_dbfs = -30;
+    bool is_hiz_port = false;
+    double cur_cf_hz = 7100000.0;
     float gain_scale = 1.0f / 32768.0f;
 
     std::atomic<bool> active{false};
     std::atomic<bool> overload_ack_needed{false};
+    std::atomic<bool> reassert_manual_gain{false};
+    std::atomic<uint64_t> last_gain_log_ms{0};
+    std::atomic<uint64_t> last_gain_reassert_ms{0};
     std::atomic<uint64_t> cb_samples{0};
     std::atomic<uint64_t> ring_drops{0};
     std::atomic<uint64_t> usb_gap_samples{0};
@@ -299,11 +309,112 @@ void stream_a_cb(short* xi, short* xq, sdrplay_api_StreamCbParamsT* params,
 
 void stream_b_cb(short*, short*, sdrplay_api_StreamCbParamsT*, unsigned int, unsigned int, void*) {}
 
+uint64_t sp_now_ms() {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+// Band- and device-aware maximum valid LNAstate so SDRplay API never rejects or shifts gRdB
+int sp_max_lna_for(unsigned char hw, double freq_hz, bool is_hiz) {
+    switch (hw) {
+        case SDRPLAY_RSP1_ID:
+            return 3;
+        case SDRPLAY_RSP1A_ID:
+#ifdef SDRPLAY_RSP1B_ID
+        case SDRPLAY_RSP1B_ID:
+#endif
+            if (freq_hz < 60e6) return 6;
+            if (freq_hz < 1000e6) return 9;
+            return 8;
+        case SDRPLAY_RSP2_ID:
+            if (is_hiz && freq_hz < 60e6) return 4;
+            if (freq_hz < 420e6) return 8;
+            return 5;
+        case SDRPLAY_RSPduo_ID:
+            if (is_hiz && freq_hz < 60e6) return 4;
+            if (freq_hz < 60e6) return 6;
+            if (freq_hz < 420e6) return 9;
+            if (freq_hz < 1000e6) return 9;
+            return 8;
+        case SDRPLAY_RSPdx_ID:
+#ifdef SDRPLAY_RSPdxR2_ID
+        case SDRPLAY_RSPdxR2_ID:
+#endif
+            if (freq_hz < 2e6) return 13;
+            if (freq_hz < 12e6) return 18;
+            if (freq_hz < 60e6) return 19;
+            if (freq_hz < 1000e6) return 26;
+            return 18;
+        default:
+            return 3;
+    }
+}
+
+void sp_apply_gain_params_locked(bool do_update) {
+    if (!g_sp.params || !g_sp.params->rxChannelA) return;
+    auto* ch = g_sp.params->rxChannelA;
+    const int max_lna = sp_max_lna_for(g_sp.dev.hwVer, g_sp.cur_cf_hz, g_sp.is_hiz_port);
+    const int clamped_lna = std::max(0, std::min(max_lna, g_sp.target_lna));
+    const int clamped_gr = std::max(20, std::min(59, g_sp.target_if_gr));
+    g_sp.target_lna = clamped_lna;
+    g_sp.target_if_gr = clamped_gr;
+
+    ch->tunerParams.gain.minGr = sdrplay_api_NORMAL_MIN_GR;
+    ch->tunerParams.gain.LNAstate = static_cast<unsigned char>(clamped_lna);
+    ch->tunerParams.gain.gRdB = clamped_gr;
+    ch->tunerParams.gain.syncUpdate = 0;
+
+    if (g_sp.agc_enable) {
+        ch->ctrlParams.agc.enable = sdrplay_api_AGC_50HZ;
+        ch->ctrlParams.agc.setPoint_dBfs = std::max(-72, std::min(0, g_sp.agc_setpoint_dbfs));
+        ch->ctrlParams.agc.syncUpdate = 0;
+    } else {
+        ch->ctrlParams.agc.enable = sdrplay_api_AGC_DISABLE;
+        ch->ctrlParams.agc.setPoint_dBfs = 0;
+        ch->ctrlParams.agc.attack_ms = 0;
+        ch->ctrlParams.agc.decay_ms = 0;
+        ch->ctrlParams.agc.decay_delay_ms = 0;
+        ch->ctrlParams.agc.decay_threshold_dB = 0;
+        ch->ctrlParams.agc.syncUpdate = 0;
+    }
+
+    if (do_update && g_sp.streaming) {
+        // Explicit separate Update calls: on Windows SDRplay API v3, combining or omitting
+        // post-Init Update_Ctrl_Agc can leave the internal IF AGC active even when AGC_DISABLE was set before Init.
+        g_sp.api.Update(g_sp.dev.dev, g_sp.dev.tuner,
+                        sdrplay_api_Update_Ctrl_Agc,
+                        sdrplay_api_Update_Ext1_None);
+        if (!g_sp.agc_enable) {
+            ch->tunerParams.gain.gRdB = clamped_gr;
+            ch->tunerParams.gain.LNAstate = static_cast<unsigned char>(clamped_lna);
+        }
+        g_sp.api.Update(g_sp.dev.dev, g_sp.dev.tuner,
+                        sdrplay_api_Update_Tuner_Gr,
+                        sdrplay_api_Update_Ext1_None);
+    }
+}
+
 void event_cb(sdrplay_api_EventT eventId, sdrplay_api_TunerSelectT tuner,
               sdrplay_api_EventParamsT* params, void* cbContext) {
     (void)tuner;
     (void)cbContext;
-    if (eventId == sdrplay_api_PowerOverloadChange) {
+    if (eventId == sdrplay_api_GainChange) {
+        if (!g_sp.agc_enable && params) {
+            const int api_gr = static_cast<int>(params->gainParams.gRdB);
+            if (api_gr != g_sp.target_if_gr) {
+                const uint64_t now = sp_now_ms();
+                uint64_t prev = g_sp.last_gain_log_ms.load(std::memory_order_relaxed);
+                if (now >= prev + 2000ULL && g_sp.last_gain_log_ms.compare_exchange_strong(prev, now)) {
+                    printf("sdrplay: API altered gain while AGC=OFF (gRdB=%d vs target=%d, lnaGR=%u, curr=%.1f dB) -> locking manual IFGR=%d\n",
+                           api_gr, g_sp.target_if_gr, params->gainParams.lnaGRdB,
+                           params->gainParams.currGain, g_sp.target_if_gr);
+                    fflush(stdout);
+                }
+                g_sp.reassert_manual_gain.store(true, std::memory_order_release);
+            }
+        }
+    } else if (eventId == sdrplay_api_PowerOverloadChange) {
         if (params && params->powerOverloadParams.powerOverloadChangeType == sdrplay_api_Overload_Detected) {
             g_sp.overload_ack_needed.store(true, std::memory_order_release);
         }
@@ -416,15 +527,20 @@ bool sdrplay_bridge_start(const SdrplayConfig& cfg, double* out_actual_sr_hz) {
     dp->ppm = cfg.ppm;
     dp->mode = cfg.use_bulk ? sdrplay_api_BULK : sdrplay_api_ISOCH;
 
-    ch->tunerParams.rfFreq.rfHz = std::max<double>(1000.0, cfg.cf_hz);
+    const char* ant = (cfg.antenna && cfg.antenna[0]) ? cfg.antenna : "A";
+    g_sp.cur_cf_hz = std::max<double>(1000.0, cfg.cf_hz);
+    g_sp.is_hiz_port = (sp_stricmp(ant, "HIZ") == 0);
+    g_sp.agc_enable = cfg.agc_enable;
+    g_sp.agc_setpoint_dbfs = std::max(-72, std::min(0, cfg.agc_setpoint_dbfs));
+    g_sp.target_if_gr = std::max(20, std::min(59, cfg.if_gr_db));
+    const int init_max_lna = sp_max_lna_for(g_sp.dev.hwVer, g_sp.cur_cf_hz, g_sp.is_hiz_port);
+    g_sp.base_lna = std::max(0, std::min(init_max_lna, cfg.lna_state));
+    g_sp.target_lna = g_sp.base_lna;
+
+    ch->tunerParams.rfFreq.rfHz = g_sp.cur_cf_hz;
     ch->tunerParams.bwType = bw;
     ch->tunerParams.ifType = sdrplay_api_IF_Zero;
     ch->tunerParams.loMode = sdrplay_api_LO_Auto;
-
-    ch->tunerParams.gain.gRdB = std::max(20, std::min(59, cfg.if_gr_db));
-    ch->tunerParams.gain.LNAstate = static_cast<unsigned char>(std::max(0, std::min(27, cfg.lna_state)));
-    ch->tunerParams.gain.minGr = sdrplay_api_NORMAL_MIN_GR;
-    g_sp.base_lna = ch->tunerParams.gain.LNAstate;
 
     ch->ctrlParams.dcOffset.DCenable = 1;
     ch->ctrlParams.dcOffset.IQenable = 1;
@@ -438,14 +554,7 @@ bool sdrplay_bridge_start(const SdrplayConfig& cfg, double* out_actual_sr_hz) {
         ch->ctrlParams.decimation.decimationFactor = 1;
     }
 
-    if (cfg.agc_enable) {
-        ch->ctrlParams.agc.enable = sdrplay_api_AGC_50HZ;
-        ch->ctrlParams.agc.setPoint_dBfs = std::max(-72, std::min(0, cfg.agc_setpoint_dbfs));
-    } else {
-        ch->ctrlParams.agc.enable = sdrplay_api_AGC_DISABLE;
-    }
-
-    const char* ant = (cfg.antenna && cfg.antenna[0]) ? cfg.antenna : "A";
+    sp_apply_gain_params_locked(false);
     if (g_sp.dev.hwVer == SDRPLAY_RSP1A_ID
 #ifdef SDRPLAY_RSP1B_ID
         || g_sp.dev.hwVer == SDRPLAY_RSP1B_ID
@@ -514,6 +623,10 @@ bool sdrplay_bridge_start(const SdrplayConfig& cfg, double* out_actual_sr_hz) {
     }
 
     g_sp.streaming = true;
+    g_sp.reassert_manual_gain.store(false);
+    g_sp.last_gain_reassert_ms.store(0);
+    // Explicitly push AGC/gain after Init() so Windows SDRplay API v3 strictly honors AGC=DISABLE & manual IFGR
+    sp_apply_gain_params_locked(true);
     if (out_actual_sr_hz) *out_actual_sr_hz = eff_sr;
     printf("sdrplay: STREAMING %s (ser=%s) CF=%.3f kHz, ADC_FS=%.0f Hz, decim=%d -> SR=%.0f Hz, BW=%d kHz, USB=%s, LNA=%d, AGC=%d(sp=%d dBFS)/IFGR=%d dB, ant=%s\n",
            hw_ver_name(g_sp.dev.hwVer), g_sp.dev.SerNo,
@@ -592,37 +705,53 @@ void sdrplay_bridge_poll_events() {
                             sdrplay_api_Update_Ext1_None);
         }
     }
+    if (!g_sp.agc_enable && g_sp.reassert_manual_gain.exchange(false, std::memory_order_acq_rel)) {
+        const uint64_t now = sp_now_ms();
+        const uint64_t prev = g_sp.last_gain_reassert_ms.load(std::memory_order_relaxed);
+        if (now >= prev + 250ULL) {
+            g_sp.last_gain_reassert_ms.store(now, std::memory_order_relaxed);
+            std::lock_guard<std::mutex> lk(g_sp.api_mtx);
+            if (g_sp.streaming) {
+                sp_apply_gain_params_locked(true);
+            }
+        }
+    }
 }
 
 void sdrplay_bridge_set_attn(float attn_dB) {
     std::lock_guard<std::mutex> lk(g_sp.api_mtx);
     if (!g_sp.streaming || !g_sp.params || !g_sp.params->rxChannelA) return;
-    int max_lna = 3;
-    switch (g_sp.dev.hwVer) {
-        case SDRPLAY_RSP1_ID:    max_lna = 3; break;
-        case SDRPLAY_RSP1A_ID:
-#ifdef SDRPLAY_RSP1B_ID
-        case SDRPLAY_RSP1B_ID:
-#endif
-            max_lna = 9; break;
-        case SDRPLAY_RSP2_ID:    max_lna = 8; break;
-        case SDRPLAY_RSPduo_ID:  max_lna = 9; break;
-        case SDRPLAY_RSPdx_ID:
-#ifdef SDRPLAY_RSPdxR2_ID
-        case SDRPLAY_RSPdxR2_ID:
-#endif
-            max_lna = 18; break;
-        default:                 max_lna = 3; break;
+    const int max_lna = sp_max_lna_for(g_sp.dev.hwVer, g_sp.cur_cf_hz, g_sp.is_hiz_port);
+    const int step = static_cast<int>(std::lround((std::max<double>(0.0, std::min<double>(31.5, attn_dB)) / 31.5) * max_lna));
+    const int new_lna = std::max(0, std::min(max_lna, g_sp.base_lna + step));
+    if (g_sp.target_lna != new_lna) {
+        g_sp.target_lna = new_lna;
+        sp_apply_gain_params_locked(true);
     }
-    int step = static_cast<int>(std::lround((std::max<double>(0.0, std::min<double>(31.5, attn_dB)) / 31.5) * max_lna));
-    int new_lna = std::max(0, std::min(max_lna, g_sp.base_lna + step));
+}
+
+bool sdrplay_bridge_set_cf(double cf_hz) {
+    std::lock_guard<std::mutex> lk(g_sp.api_mtx);
+    if (!g_sp.streaming || !g_sp.params || !g_sp.params->rxChannelA) return false;
+    const double clamped = std::max<double>(1000.0, std::min<double>(2000000000.0, cf_hz));
     auto* ch = g_sp.params->rxChannelA;
-    if (ch->tunerParams.gain.LNAstate != static_cast<unsigned char>(new_lna)) {
-        ch->tunerParams.gain.LNAstate = static_cast<unsigned char>(new_lna);
-        g_sp.api.Update(g_sp.dev.dev, g_sp.dev.tuner,
-                        sdrplay_api_Update_Tuner_Gr,
-                        sdrplay_api_Update_Ext1_None);
+    ch->tunerParams.rfFreq.rfHz = clamped;
+    ch->tunerParams.rfFreq.syncUpdate = 0;
+    sdrplay_api_ErrT err = g_sp.api.Update(g_sp.dev.dev, g_sp.dev.tuner,
+                                           sdrplay_api_Update_Tuner_Frf,
+                                           sdrplay_api_Update_Ext1_None);
+    if (err != sdrplay_api_Success) {
+        printf("sdrplay: live retune to %.3f kHz failed: %s\n", clamped / 1000.0, g_sp.api.GetErrorString(err));
+        fflush(stdout);
+        return false;
     }
+    g_sp.cur_cf_hz = clamped;
+    // Re-clamp LNA for new RF band and re-assert manual gain / AGC mode after band switch
+    sp_apply_gain_params_locked(true);
+    printf("sdrplay: live retuned CF -> %.3f kHz (AGC=%d, IFGR=%d, LNA=%d)\n",
+           clamped / 1000.0, g_sp.agc_enable ? 1 : 0, g_sp.target_if_gr, g_sp.target_lna);
+    fflush(stdout);
+    return true;
 }
 
 #endif // HAVE_SDRPLAY_API

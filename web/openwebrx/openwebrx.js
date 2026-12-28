@@ -153,8 +153,8 @@ var squelch_threshold = 0;
 var wf_rate = '';
 var wf_mm = '';
 var wf_auto = null;
-var wf_compression = 1;
-var wf_interp = 13;  // WF_DROP + WF_CIC_COMP by default
+var wf_compression = 0;
+var wf_interp = 13;  // WF_DROP + WF_CIC_COMP by default (crisp nearest-bin drop sampling)
 var wf_winf = 2;     // WIN_BLACKMAN_HARRIS
 var snd_winf = 0;    // WIN_BLACKMAN_NUTTALL
 var debug_v = 0;		// a general value settable from the URI to be used during debugging
@@ -2405,7 +2405,7 @@ function init_wf_container()
 
    spec.af_left = 50;
    spec.af_margins = spec.af_left * 2;
-   spec.af_canvas = create_canvas('id-spectrum-af-canvas', wf_fft_size, spec.height_spectrum_canvas, waterfall_width - spec.af_margins, spec.height_spectrum_canvas);
+   spec.af_canvas = create_canvas('id-spectrum-af-canvas', 1024, spec.height_spectrum_canvas, waterfall_width - spec.af_margins, spec.height_spectrum_canvas);
 	w3_el('id-spectrum-container').appendChild(spec.af_canvas);
 	spec.af_canvas.style.left = px(spec.af_left);
 	spec.af_canvas.style.position = 'absolute';
@@ -3901,8 +3901,7 @@ function spectrum_init()
 	spec.colormap_transparent = spec.ctx.createImageData(1, spec.canvas.height);
 	update_maxmindb_sliders();
 	spectrum_dB_bands();
-	var spectrum_update_rate_Hz = kiwi_isMobile()? 10:10;  // limit update rate since rendering spectrum is currently expensive
-	//if (kiwi_isMobile()) alert('spectrum_update_rate_Hz = '+ spectrum_update_rate_Hz +' Hz');
+	var spectrum_update_rate_Hz = kiwi_isMobile()? 20:35;
 	setInterval(function() { spec.update++ }, 1000 / spectrum_update_rate_Hz);
 
    spec.spectrum_image = spec.ctx.createImageData(spec.canvas.width, spec.canvas.height)
@@ -3965,7 +3964,7 @@ function spectrum_dB_bands()
 		var color_transparent = color_map_transparent[cmi];
 		var color_name = '#'+(color >>> 8).toString(16).leadingZeros(6);
 		
-		var ypos_f = function(norm) { return Math.round(norm * spec.canvas.height) }
+		var ypos_f = function(norm) { return Math.round(norm * spec.height_spectrum_canvas) }
 		var ypos_last = ypos_f(last_norm);
 		var ypos = ypos_f(norm);
 		if (ypos_last == 0 && ypos == 0) continue;
@@ -4063,16 +4062,30 @@ function spectrum_passband_update()
    if (!spec.passband_ctx) return;
 
    var isMod = document.documentElement && document.documentElement.classList.contains('ui-modern');
-   var clip_width = spec.canvas.width - (isMod ? 36 : 25);
+   var dpr = Math.min(window.devicePixelRatio || 1, 2);
+   var cssW = Math.max(128, waterfall_width || spec.passband_canvas.clientWidth || 1024);
+   var cssH = spec.height_spectrum_canvas;
+   var needW = Math.round(cssW * dpr), needH = Math.round(cssH * dpr);
+   if (spec.passband_canvas.width !== needW || spec.passband_canvas.height !== needH) {
+      spec.passband_canvas.width = needW;
+      spec.passband_canvas.height = needH;
+      spec.passband_canvas.style.width = px(cssW);
+      spec.passband_canvas.style.height = px(cssH);
+      spec.passband_key = null;
+   }
+
+   var dBtext_w = isMod ? 44 : 28;
+   var clip_width = Math.max(32, cssW - dBtext_w);
    var passband = (spec.source == spec.RF)?
       spectrum_passband_px(demodulators[0], get_visible_freq_range(),
-         spec.canvas.width, clip_width) : null;
+         cssW, clip_width) : null;
    var key = passband?
-      (passband.left +':'+ passband.right +':'+ spec.passband_canvas.height +':'+ (isMod?1:0)) :
-      'clear';
+      (passband.left +':'+ passband.right +':'+ cssW +':'+ cssH +':'+ dpr +':'+ (isMod?1:0)) :
+      ('clear:' + cssW + ':' + cssH);
    if (key == spec.passband_key) return;
 
-   spec.passband_ctx.clearRect(0, 0, spec.passband_canvas.width, spec.passband_canvas.height);
+   spec.passband_ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+   spec.passband_ctx.clearRect(0, 0, cssW, cssH);
    if (passband && !(passband.left == 0 && passband.right == clip_width)) {
       if (isMod) {
          var acc = '#58a6ff';
@@ -4080,18 +4093,17 @@ function spectrum_passband_update()
          spec.passband_ctx.save();
          spec.passband_ctx.fillStyle = acc;
          spec.passband_ctx.globalAlpha = 0.14;
-         spec.passband_ctx.fillRect(passband.left, 0, passband.width, spec.passband_canvas.height);
+         spec.passband_ctx.fillRect(passband.left, 0, passband.width, cssH);
          spec.passband_ctx.globalAlpha = 0.72;
-         spec.passband_ctx.fillRect(passband.left, 0, 1, spec.passband_canvas.height);
-         spec.passband_ctx.fillRect(passband.right - 1, 0, 1, spec.passband_canvas.height);
+         spec.passband_ctx.fillRect(passband.left, 0, 1, cssH);
+         spec.passband_ctx.fillRect(passband.right - 1, 0, 1, cssH);
          spec.passband_ctx.restore();
       } else {
          spec.passband_ctx.fillStyle = 'rgba(255, 255, 0, 0.15)';
-         spec.passband_ctx.fillRect(
-            passband.left, 0, passband.width, spec.passband_canvas.height);
+         spec.passband_ctx.fillRect(passband.left, 0, passband.width, cssH);
          spec.passband_ctx.fillStyle = 'yellow';
-         spec.passband_ctx.fillRect(passband.left, 0, 1, spec.passband_canvas.height);
-         spec.passband_ctx.fillRect(passband.right - 1, 0, 1, spec.passband_canvas.height);
+         spec.passband_ctx.fillRect(passband.left, 0, 1, cssH);
+         spec.passband_ctx.fillRect(passband.right - 1, 0, 1, cssH);
       }
    }
    spec.passband_key = key;
@@ -4106,44 +4118,96 @@ function spectrum_update_passband_snr(data, sw)
       var pb = spectrum_passband_px(demodulators[0], range, sw, sw);
       if (!pb || pb.width < 1) return;
 
-      // 1. Signal peak (MAX) strictly inside active passband
+      // Time-averaged linear power per bin (EMA alpha=0.18 -> ~10 effective averages)
+      // Eliminates Rayleigh single-FFT speckle so pure noise gives 0.0 dB SNR instead of +12..15 dB fake SNR
+      var viewKey = zoom_level + ':' + Math.round(range.start) + ':' + sw + ':' + Math.round(kiwi.freq_offset_kHz || 0);
+      var resetAvg = (!owrx._spec_lin_avg || owrx._spec_lin_avg.length !== sw || owrx._spec_lin_key !== viewKey);
+      if (resetAvg) {
+         owrx._spec_lin_avg = new Float64Array(sw);
+         owrx._spec_lin_key = viewKey;
+         owrx._spec_lin_cnt = 0;
+      }
+      var avg = owrx._spec_lin_avg;
+      var cnt = ++owrx._spec_lin_cnt;
+      var alpha = (cnt <= 1) ? 1.0 : Math.max(0.18, 1.0 / cnt);
+      var oneMinus = 1.0 - alpha;
+
       var x0 = Math.max(0, Math.min(sw - 1, pb.left));
       var x1 = Math.max(x0, Math.min(sw - 1, pb.right));
-      var mx = -999, inMin = 999;
-      for (var x = x0; x <= x1; x++) {
-         var dbm = dB_wire_to_dBm(data[x]);
-         if (dbm > mx) mx = dbm;
-         if (dbm < inMin) inMin = dbm;
-      }
-      if (mx <= -900) return;
-
-      // 2. Noise floor (15th percentile) from NEARBY NEIGHBORHOOD wings outside the passband
       var guard = Math.max(4, Math.round(pb.width * 0.25));
-      var wingSpan = Math.max(96, Math.round(pb.width * 3.5));
-      var wings = [];
+      var wingSpan = Math.max(120, Math.round(pb.width * 3.5));
       var l0 = Math.max(0, x0 - guard - wingSpan);
       var l1 = x0 - guard;
-      for (var lx = l0; lx <= l1; lx++) wings.push(dB_wire_to_dBm(data[lx]));
       var r0 = x1 + guard;
       var r1 = Math.min(sw - 1, x1 + guard + wingSpan);
-      for (var rx = r0; rx <= r1; rx++) wings.push(dB_wire_to_dBm(data[rx]));
 
-      // Fallback if zoomed extremely tight: use any visible bins outside passband
+      // Update EMA only across the region we actually inspect (fast!)
+      var u0 = Math.max(0, Math.min(x0, l0));
+      var u1 = Math.min(sw - 1, Math.max(x1, r1));
+      for (var x = u0; x <= u1; x++) {
+         var dbm = dB_wire_to_dBm(data[x]);
+         var lin = Math.pow(10, dbm * 0.1);
+         avg[x] = (cnt <= 1) ? lin : (avg[x] * oneMinus + lin * alpha);
+      }
+
+      // 1. Passband mean & peak linear power
+      var pbSum = 0, pbPeak = 0, pbCnt = 0;
+      for (var x = x0; x <= x1; x++) {
+         var p = avg[x];
+         pbSum += p;
+         if (p > pbPeak) pbPeak = p;
+         pbCnt++;
+      }
+      if (pbCnt <= 0 || pbSum <= 0) return;
+      var pbMean = pbSum / pbCnt;
+
+      // 2. Unbiased neighborhood noise PSD from wings outside passband (trimmed mean [20%..65%])
+      var wings = [];
+      for (var lx = l0; lx <= l1; lx++) { if (avg[lx] > 1e-22) wings.push(avg[lx]); }
+      for (var rx = r0; rx <= r1; rx++) { if (avg[rx] > 1e-22) wings.push(avg[rx]); }
       if (wings.length < 8) {
          wings = [];
-         for (var ax = 0; ax < x0; ax++) wings.push(dB_wire_to_dBm(data[ax]));
-         for (var bx = x1 + 1; bx < sw; bx++) wings.push(dB_wire_to_dBm(data[bx]));
+         for (var ax = 0; ax < x0; ax++) {
+            var al = Math.pow(10, dB_wire_to_dBm(data[ax]) * 0.1);
+            if (al > 1e-22) wings.push(al);
+         }
+         for (var bx = x1 + 1; bx < sw; bx++) {
+            var bl = Math.pow(10, dB_wire_to_dBm(data[bx]) * 0.1);
+            if (bl > 1e-22) wings.push(bl);
+         }
       }
-
-      var nf;
-      if (wings.length >= 6) {
-         wings.sort(function(a, b) { return a - b; });
-         nf = wings[Math.floor(wings.length * 0.15)];
+      if (wings.length < 4) return;
+      wings.sort(function(a, b) { return a - b; });
+      var pNoiseBin;
+      if (cnt >= 4) {
+         var i0 = Math.floor(wings.length * 0.20);
+         var i1 = Math.max(i0 + 1, Math.floor(wings.length * 0.65));
+         var ws = 0;
+         for (var wi = i0; wi < i1; wi++) ws += wings[wi];
+         pNoiseBin = (ws / (i1 - i0)) / 0.93;
       } else {
-         nf = inMin;
+         pNoiseBin = wings[Math.floor(wings.length * 0.5)] / 0.693147;
       }
+      if (!isFinite(pNoiseBin) || pNoiseBin <= 1e-25) return;
 
-      owrx.spec_pb = { max_dbm: mx, min_dbm: nf, snr_db: Math.max(0, mx - nf), ts: Date.now() };
+      // 3. Integrated channel SNR (0.0 dB on pure noise) + high-confidence narrowband carrier check
+      var ratioInt = pbMean / pNoiseBin;
+      var snrInt = (ratioInt > 1.08) ? (10.0 * Math.log10(ratioInt)) : 0.0;
+      var snrDb = snrInt;
+      var peakThresh = (cnt >= 5) ? 3.2 : 7.5;
+      if (pbPeak > pNoiseBin * peakThresh) {
+         var snrNarrow = 10.0 * Math.log10(pbPeak / pNoiseBin);
+         if (snrNarrow > snrDb) snrDb = snrNarrow;
+      }
+      snrDb = Math.max(0, Math.min(90, snrDb));
+
+      // 4. Calibrate Signal & Noise Floor to the real calibrated S-meter total-passband dBm scale!
+      var smDbm = (isFinite(owrx.sMeter_dBm) && owrx.sMeter_dBm > -180 && owrx.sMeter_dBm < 20)
+         ? owrx.sMeter_dBm
+         : (10.0 * Math.log10(Math.max(pbMean, 1e-25)));
+      var nfDbm = smDbm - snrInt;
+
+      owrx.spec_pb = { max_dbm: smDbm, min_dbm: nfDbm, snr_db: snrDb, snr_int_db: snrInt, ts: Date.now() };
    } catch (e) {}
 }
 
@@ -4158,17 +4222,38 @@ function spectrum_update(data)
       return;
    }
 
-	var i, trace, x, y, z;
+   var i, trace, x, y, z;
    spec.last_update = spec.update;
    var isMod = document.documentElement && document.documentElement.classList.contains('ui-modern');
-   
-   var ctx = spec.ctx;
-   var dBtext_w = isMod ? 36 : 25;
-   var sw2 = spec.canvas.width;   // spec.AF width, 1024, spec.af_canvas
-   var sw1 = sw2 - dBtext_w;      // spec.RF width
-   var sw = (spec.source == spec.RF)? sw1 : sw2;
-   var sh = spec.canvas.height;
-   w3_visible('id-spectrum-af-canvas', spec.source == spec.AF);
+   var dpr = Math.min(window.devicePixelRatio || 1, 2);
+   var isAF = (spec.source == spec.AF);
+   var rf_af = isAF ? spec.SPEC_AF : spec.SPEC_RF;
+   var nIn = isAF ? Math.min(data.length, 1024) : Math.min(data.length, wf_fft_size);
+   if (nIn <= 1) return;
+
+   var cssW = Math.max(128, waterfall_width || spec.canvas.clientWidth || 1024);
+   var sh = spec.height_spectrum_canvas;
+   var dBtext_w = isMod ? 44 : 28;
+   var plotW = Math.max(64, cssW - dBtext_w);
+   var afCssW = Math.max(128, cssW - spec.af_margins);
+
+   // Keep RF & AF backing canvases at native 1:1 CSS pixels * dpr (eliminates text/trace stretch distortion!)
+   var needW = Math.round(cssW * dpr), needH = Math.round(sh * dpr);
+   if (spec.canvas.width !== needW || spec.canvas.height !== needH) {
+      spec.canvas.width = needW;
+      spec.canvas.height = needH;
+      spec.canvas.style.width = px(cssW);
+      spec.canvas.style.height = px(sh);
+      spec.redraw_dB_scale = true;
+   }
+   var needAfW = Math.round(afCssW * dpr);
+   if (spec.af_canvas.width !== needAfW || spec.af_canvas.height !== needH) {
+      spec.af_canvas.width = needAfW;
+      spec.af_canvas.height = needH;
+      spec.af_canvas.style.width = px(afCssW);
+      spec.af_canvas.style.height = px(sh);
+   }
+   w3_visible('id-spectrum-af-canvas', isAF);
 
    var cBg = 'black', cSurf = '#131922', cGrid = 'lightGray', cMuted = 'white', cAcc = '#58a6ff', cOk = '#7ee2a8', cWarn = '#e5b454';
    if (isMod) {
@@ -4184,237 +4269,241 @@ function spectrum_update(data)
       } catch(e) {}
    }
 
+   var ctx = spec.ctx;
+   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
    ctx.fillStyle = cBg;
-   ctx.fillRect(0,0, sw1,sh);
-   spec.af_ctx.fillStyle = cBg;
-   spec.af_ctx.fillRect(0,0, spec.canvas.width,sh);
-   
-   // draw horizontal 10 dB grid lines
+   ctx.fillRect(0, 0, plotW, sh);
+
+   // Draw horizontal 10 dB grid lines on RF canvas
    ctx.fillStyle = cGrid;
-   spec.af_ctx.fillStyle = cGrid;
-   if (isMod) { ctx.globalAlpha = 0.35; spec.af_ctx.globalAlpha = 0.35; }
-   for (i=0; i < spec.dB_bands.length; i++) {
-      var band = spec.dB_bands[i];
-      y = Math.round(band.norm * sh);
-      ctx.fillRect(0,y, sw1,1);
-      spec.af_ctx.fillRect(0,y, sw2,1);
+   if (isMod) ctx.globalAlpha = 0.32;
+   for (i = 0; i < spec.dB_bands.length; i++) {
+      y = Math.round(spec.dB_bands[i].norm * sh) + 0.5;
+      ctx.fillRect(0, Math.floor(y), plotW, 1);
    }
-   if (isMod) { ctx.globalAlpha = 1; spec.af_ctx.globalAlpha = 1; }
-   
-   // for audio spectrum annotate the passband with frequency divisions (vertical lines)
-   if (spec.source == spec.AF) {
-      var sr = ext_nom_sample_rate();
-      var frac = sr % 1000;
-      var sp = (sr - frac) - 1000;
-      //console.log('sp='+ sp +' frac='+ frac);
-      for (i = 1000 + frac/2; i <= sp + frac/2; i += 1000) {
-         //if (i == sr/2) continue;
-         x = Math.round(spec.canvas.width * i/sr);
-         //console.log(x);
-         spec.af_ctx.fillRect(x,0, 1,sh);
+   ctx.globalAlpha = 1;
+
+   // Draw crisp right-hand dB scale (shared for both Spec RF and Spec AF)
+   if (spec.redraw_dB_scale || isMod) {
+      ctx.fillStyle = isMod ? cSurf : '#141414';
+      ctx.fillRect(plotW, 0, dBtext_w, sh);
+      ctx.fillStyle = cGrid;
+      ctx.fillRect(plotW, 0, 1, sh);
+      ctx.fillStyle = cMuted;
+      ctx.font = '600 10.5px "Google Sans Code", ui-monospace, Consolas, monospace';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      for (i = 0; i < spec.dB_bands.length; i++) {
+         var band = spec.dB_bands[i];
+         y = Math.round(band.norm * sh);
+         if (y >= 8 && y <= sh - 8) ctx.fillText(String(band.dB), cssW - 6, y);
       }
-      spec.af_ctx.fillStyle = 'lime';
-      spec.af_ctx.fillRect(Math.round(spec.canvas.width/2)-1,0, 3,sh);
-      spec.af_ctx.fillStyle = 'red';
-      spec.af_ctx.fillRect(0,0, 3,sh);
-      spec.af_ctx.fillRect(spec.canvas.width-3,0, 3,sh);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      spec.redraw_dB_scale = false;
    }
 
-   var rf_af = (spec.source == spec.RF)? spec.SPEC_RF : spec.SPEC_AF;
-   if (spec.clear_avg || isNaN(spec.avg[rf_af][0])) {
-      for (x=0; x < sw; x++) {
-         spec.avg[rf_af][x] = color_index(data[x]);
+   // Prepare AF canvas cleanly using afCssW (never spec.canvas.width!)
+   var drawCtx = ctx;
+   var drawW = plotW;
+   if (isAF) {
+      drawCtx = spec.af_ctx;
+      drawW = afCssW;
+      drawCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawCtx.fillStyle = cBg;
+      drawCtx.fillRect(0, 0, afCssW, sh);
+
+      // Horizontal 10 dB grid lines on AF canvas
+      drawCtx.fillStyle = cGrid;
+      if (isMod) drawCtx.globalAlpha = 0.32;
+      for (i = 0; i < spec.dB_bands.length; i++) {
+         y = Math.round(spec.dB_bands[i].norm * sh);
+         drawCtx.fillRect(0, y, afCssW, 1);
       }
+      drawCtx.globalAlpha = 1;
+
+      // Vertical 1 kHz grid lines & labels across exact afCssW
+      var sr = ext_nom_sample_rate() || 12000;
+      var halfSr = sr / 2;
+      var stepHz = (sr > 16000) ? 2000 : 1000;
+      drawCtx.font = '600 10px "Google Sans Code", ui-monospace, Consolas, monospace';
+      drawCtx.textAlign = 'center';
+      drawCtx.textBaseline = 'top';
+      for (var fHz = -Math.floor(halfSr / stepHz) * stepHz; fHz <= halfSr; fHz += stepHz) {
+         var gx = Math.round(((fHz + halfSr) / sr) * afCssW);
+         if (gx < 2 || gx > afCssW - 2) continue;
+         if (fHz === 0) {
+            drawCtx.fillStyle = cOk;
+            drawCtx.globalAlpha = 0.7;
+            drawCtx.fillRect(gx, 0, 1.5, sh);
+            drawCtx.globalAlpha = 1;
+            drawCtx.fillText('0', gx, 4);
+         } else {
+            drawCtx.fillStyle = cGrid;
+            drawCtx.globalAlpha = 0.45;
+            drawCtx.fillRect(gx, 0, 1, sh);
+            drawCtx.globalAlpha = 1;
+            drawCtx.fillStyle = cMuted;
+            drawCtx.fillText((fHz > 0 ? '+' : '') + (fHz / 1000) + 'k', gx, 4);
+         }
+      }
+      drawCtx.fillStyle = cGrid;
+      drawCtx.fillRect(0, 0, 1, sh);
+      drawCtx.fillRect(afCssW - 1, 0, 1, sh);
+      drawCtx.textAlign = 'left';
+      drawCtx.textBaseline = 'alphabetic';
+   }
+
+   if (spec.clear_avg || spec.avg[rf_af].length !== nIn || isNaN(spec.avg[rf_af][0])) {
+      spec.avg[rf_af] = new Float32Array(nIn);
+      for (x = 0; x < nIn; x++) spec.avg[rf_af][x] = color_index(data[x]);
       spec.clear_avg = false;
       spec.peak_clear_spec[1] = spec.peak_clear_spec[0] = true;
    }
-   
+
    for (trace = 0; trace < 2; trace++) {
-   
-      // if global clear, clear both RF and AF spectrums
       if (spec.peak_clear_spec[trace]) {
-         for (x=0; x < sw1; x++) {
-            spec.peak[spec.SPEC_RF][trace][x] = 0;
-         }
-         for (x=0; x < sw2; x++) {
-            spec.peak[spec.SPEC_AF][trace][x] = 0;
-         }
-	      //toggle_or_set_spec_peak(toggle_e.SET, spec.PEAK_OFF, trace);
+         spec.peak[spec.SPEC_RF][trace] = new Float32Array(wf_fft_size);
+         spec.peak[spec.SPEC_AF][trace] = new Float32Array(1024);
          spec.peak_clear_spec[trace] = false;
-         
       }
-      
-      // if button, just clear currently selected spectrum
-      if (spec.peak_clear_btn[trace]) {
-         for (x=0; x < sw; x++) {
-            spec.peak[rf_af][trace][x] = 0;
-         }
+      if (spec.peak_clear_btn[trace] || spec.peak[rf_af][trace].length !== nIn) {
+         spec.peak[rf_af][trace] = new Float32Array(nIn);
          spec.peak_clear_btn[trace] = false;
       }
    }
-   
-   // draw dB scale on right side
-   if (spec.redraw_dB_scale || isMod) {
-      if (isMod) {
-         ctx.fillStyle = cSurf;
-         ctx.fillRect(sw1, 0, dBtext_w, sh);
-         ctx.fillStyle = cGrid;
-         ctx.fillRect(sw1, 0, 1, sh);
-         ctx.fillStyle = cMuted;
-         ctx.font = '600 10px "Google Sans Code", monospace';
-         ctx.textAlign = 'right';
-         ctx.textBaseline = 'middle';
-         for (i=0; i < spec.dB_bands.length; i++) {
-            var band = spec.dB_bands[i];
-            y = Math.round(band.norm * sh);
-            if (y >= 8 && y <= sh - 8) ctx.fillText(band.dB, sw2 - 4, y);
-         }
-         ctx.textAlign = 'left';
-         ctx.textBaseline = 'alphabetic';
-      } else {
-         for (x = sw1; x < spec.canvas.width; x++) {
-            ctx.putImageData(spec.colormap_transparent, x, 0, 0, 0, 1, sh);
-         }
-         ctx.fillStyle = "white";
-         for (i=0; i < spec.dB_bands.length; i++) {
-            var band = spec.dB_bands[i];
-            y = Math.round(band.norm * sh);
-            ctx.fillText(band.dB, sw1+3, y-4);
-         }
-      }
-      spec.redraw_dB_scale = false;
-   }
-	
-	// Add line to spectrum image
-	if (spec.source == spec.AF) {
-	   ctx = spec.af_ctx;
-	}
-	
-   if (!isMod && spectrum_slow_dev)
-      ctx.fillStyle = spec.slow_dev_color;
 
-   var ys = isMod ? new Float32Array(sw) : null;
-
-   for (x=0; x < sw; x++) {
-      z = color_index(wf_gnd? wf_gnd_value : data[x]);
+   // Filter raw spectrum bins & update peak traces in native data-bin space
+   var zVals = new Float32Array(nIn);
+   for (x = 0; x < nIn; x++) {
+      z = color_index(wf_gnd ? wf_gnd_value : data[x]);
 
       switch (spec_filter) {
-      
       case wf_sp_menu_e.IIR:
-         var iir_gain = 1 - Math.exp(-sp_param * z/255);
+         var iir_gain = 1 - Math.exp(-sp_param * z / 255);
          if (iir_gain <= 0.01) iir_gain = 0.01;
          var z1 = spec.avg[rf_af][x];
          z1 = z1 + iir_gain * (z - z1);
          if (z1 > 255) z1 = 255; if (z1 < 0) z1 = 0;
          z = spec.avg[rf_af][x] = z1;
          break;
-         
+
       case wf_sp_menu_e.MMA:
          if (z > 255) z = 255; if (z < 0) z = 0;
-         spec.avg[rf_af][x] = ((spec.avg[rf_af][x] * (sp_param-1)) + z) / sp_param;
+         spec.avg[rf_af][x] = ((spec.avg[rf_af][x] * (sp_param - 1)) + z) / sp_param;
          z = spec.avg[rf_af][x];
          break;
-         
+
       case wf_sp_menu_e.EMA:
          if (z > 255) z = 255; if (z < 0) z = 0;
          spec.avg[rf_af][x] += (z - spec.avg[rf_af][x]) / sp_param;
          z = spec.avg[rf_af][x];
          break;
-         
+
       case wf_sp_menu_e.OFF:
       default:
          if (z > 255) z = 255; if (z < 0) z = 0;
          break;
       }
 
-      // accumulate peak trace(s)
+      zVals[x] = z;
       for (trace = 0; trace < 2; trace++) {
          if (spec.peak_show[trace] == spec.PEAK_ON && z > spec.peak[rf_af][trace][x])
             spec.peak[rf_af][trace][x] = z;
       }
+   }
 
-      if (isMod) {
-         ys[x] = (1 - z / 255) * sh;
-      } else {
-         y = Math.round((1 - z/255) * sh);
-         if (spectrum_slow_dev) {
-            ctx.fillRect(x,y, 1,sh-y);
-         } else {
-            var first = true;
-            for (i = 0; i < spec.dB_bands.length; i++) {
-               var b = spec.dB_bands[i];
-               if (first && y > b.y2) continue;
-               first = false;
-               ctx.fillStyle = b.color;
-               var h = b.y2 - y;
-               ctx.fillRect(x,y, 1,h);
-               y = b.y2;
-            }
-         }
+   // Map nIn bins onto exact CSS pixels [0 .. drawW-1] (peak-preserving per screen pixel when nIn > drawW)
+   var pixN = Math.max(2, Math.floor(drawW));
+   var ys = new Float32Array(pixN);
+   if (nIn > pixN) {
+      for (var pxI = 0; pxI < pixN; pxI++) {
+         var b0 = Math.floor(pxI * nIn / pixN);
+         var b1 = Math.max(b0, Math.floor((pxI + 1) * nIn / pixN) - 1);
+         var mxZ = zVals[b0];
+         for (var b = b0 + 1; b <= b1; b++) if (zVals[b] > mxZ) mxZ = zVals[b];
+         ys[pxI] = (1 - mxZ / 255) * sh;
+      }
+   } else {
+      for (var pxI = 0; pxI < pixN; pxI++) {
+         var fIdx = (pxI / (pixN - 1)) * (nIn - 1);
+         var i0 = Math.floor(fIdx);
+         var i1 = Math.min(nIn - 1, i0 + 1);
+         var frac = fIdx - i0;
+         var zInterp = zVals[i0] * (1 - frac) + zVals[i1] * frac;
+         ys[pxI] = (1 - zInterp / 255) * sh;
       }
    }
 
-   if (isMod && ys && sw > 1) {
-      // Modern anti-aliased spectrum trace + translucent gradient fill
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(0, sh);
-      for (x = 0; x < sw; x++) ctx.lineTo(x, ys[x]);
-      ctx.lineTo(sw - 1, sh);
-      ctx.closePath();
-      var sgrad = ctx.createLinearGradient(0, 0, 0, sh);
+   if (isMod) {
+      drawCtx.save();
+      drawCtx.beginPath();
+      drawCtx.moveTo(0, sh);
+      for (var pxI = 0; pxI < pixN; pxI++) drawCtx.lineTo(pxI, ys[pxI]);
+      drawCtx.lineTo(pixN - 1, sh);
+      drawCtx.closePath();
+      var sgrad = drawCtx.createLinearGradient(0, 0, 0, sh);
       sgrad.addColorStop(0, cAcc);
       sgrad.addColorStop(1, cBg);
-      ctx.globalAlpha = 0.30;
-      ctx.fillStyle = sgrad;
-      ctx.fill();
+      drawCtx.globalAlpha = 0.28;
+      drawCtx.fillStyle = sgrad;
+      drawCtx.fill();
 
-      ctx.globalAlpha = 0.96;
-      ctx.beginPath();
-      ctx.moveTo(0, ys[0]);
-      for (x = 1; x < sw; x++) ctx.lineTo(x, ys[x]);
-      ctx.strokeStyle = cAcc;
-      ctx.lineWidth = 1.45;
-      ctx.stroke();
+      drawCtx.globalAlpha = 0.96;
+      drawCtx.beginPath();
+      drawCtx.moveTo(0, ys[0]);
+      for (var pxI = 1; pxI < pixN; pxI++) drawCtx.lineTo(pxI, ys[pxI]);
+      drawCtx.strokeStyle = cAcc;
+      drawCtx.lineWidth = 1.4;
+      drawCtx.stroke();
 
-      // Live passband peak / neighborhood noise floor / SNR HUD badge in Spec RF
-      if (spec.source == spec.RF && owrx.spec_pb) {
+      // Crisp 1:1 HUD badge in Spec RF
+      if (!isAF && owrx.spec_pb) {
          var spb = owrx.spec_pb;
-         var hudTxt = 'SIG ' + spb.max_dbm.toFixed(1) + '  ·  NOISE ' + spb.min_dbm.toFixed(1) + ' dBm  ·  SNR ' + spb.snr_db.toFixed(1) + ' dB';
-         ctx.font = '600 10.5px "Google Sans Code", monospace';
-         var tw = ctx.measureText(hudTxt).width + 16;
-         ctx.globalAlpha = 0.84;
-         ctx.fillStyle = cSurf;
-         ctx.fillRect(8, 7, tw, 20);
-         ctx.strokeStyle = cGrid;
-         ctx.lineWidth = 1;
-         ctx.strokeRect(8.5, 7.5, tw - 1, 19);
-         ctx.globalAlpha = 1;
-         ctx.fillStyle = cOk;
-         ctx.textBaseline = 'middle';
-         ctx.fillText(hudTxt, 16, 17.5);
+         var hudTxt = 'SIG ' + spb.max_dbm.toFixed(1) + '  ·  NF ' + spb.min_dbm.toFixed(1) + ' dBm  ·  SNR ' + spb.snr_db.toFixed(1) + ' dB';
+         drawCtx.font = '600 11px "Google Sans Code", ui-monospace, Consolas, monospace';
+         var tw = drawCtx.measureText(hudTxt).width + 16;
+         drawCtx.globalAlpha = 0.86;
+         drawCtx.fillStyle = cSurf;
+         drawCtx.fillRect(8, 7, tw, 22);
+         drawCtx.strokeStyle = cGrid;
+         drawCtx.lineWidth = 1;
+         drawCtx.strokeRect(8.5, 7.5, tw - 1, 21);
+         drawCtx.globalAlpha = 1;
+         drawCtx.fillStyle = cOk;
+         drawCtx.textBaseline = 'middle';
+         drawCtx.fillText(hudTxt, 16, 18.5);
       }
-      ctx.restore();
+      drawCtx.restore();
+   } else {
+      drawCtx.fillStyle = spectrum_slow_dev ? spec.slow_dev_color : '#4fc3f7';
+      for (var pxI = 0; pxI < pixN; pxI++) {
+         y = Math.round(ys[pxI]);
+         drawCtx.fillRect(pxI, y, 1, sh - y);
+      }
    }
 
    spectrum_passband_update();
-   
-   // draw peak trace(s)
+
+   // Draw peak hold trace(s) cleanly mapped onto pixN
    for (trace = 0; trace < 2; trace++) {
       if (spec.peak_show[trace] != spec.PEAK_OFF) {
-         ctx.lineWidth = 1;
-         ctx.strokeStyle = trace? spec.peak2_color : spec.peak1_color;
-         ctx.beginPath();
-         y = Math.round((1 - spec.peak[rf_af][trace][0]/255) * sh) - 1;
-         ctx.moveTo(0,y);
-         for (x=1; x < sw; x++) {
-            y = Math.round((1 - spec.peak[rf_af][trace][x]/255) * sh) - 1;
-            ctx.lineTo(x,y);
+         var pkArr = spec.peak[rf_af][trace];
+         drawCtx.lineWidth = 1.1;
+         drawCtx.strokeStyle = trace ? spec.peak2_color : spec.peak1_color;
+         drawCtx.beginPath();
+         for (var pxI = 0; pxI < pixN; pxI++) {
+            var b0 = Math.floor(pxI * nIn / pixN);
+            var b1 = Math.max(b0, Math.floor((pxI + 1) * nIn / pixN) - 1);
+            var mxP = pkArr[b0];
+            for (var b = b0 + 1; b <= b1; b++) if (pkArr[b] > mxP) mxP = pkArr[b];
+            y = Math.round((1 - mxP / 255) * sh) - 1;
+            if (pxI === 0) drawCtx.moveTo(0, y);
+            else drawCtx.lineTo(pxI, y);
          }
-         ctx.globalAlpha = spec.peak_alpha;
-         //ctx.fill();
-         ctx.stroke();
-         ctx.globalAlpha = 1;
+         drawCtx.globalAlpha = spec.peak_alpha;
+         drawCtx.stroke();
+         drawCtx.globalAlpha = 1;
       }
    }
 
@@ -4599,7 +4688,10 @@ function resize_wf_canvases()
 
 	spec.canvas.style.width = new_width;
 	spec.passband_canvas.style.width = new_width;
+	if (spec.af_canvas) spec.af_canvas.style.width = px(Math.max(128, waterfall_width - spec.af_margins));
+	if (spec.dB) spec.dB.style.width = new_width;
 	spec.passband_key = null;
+	spec.redraw_dB_scale = true;
 
    if (wf.audioFFT_active) {
       w3_innerHTML('id-annotation-div', '');
@@ -4702,7 +4794,7 @@ var need_clear_wfavg = false, clear_wfavg = true;
 var wfavg = [];
 
 // amounts empirically determined
-var wf_swallow_samples = [ 2, 4, 8, 18 ];    // for zoom: 11, 12, 13, 14
+var wf_swallow_samples = [ 0, 0, 0, 0 ];    // for zoom: 11, 12, 13, 14 (software DDC has no FPGA pipeline transient)
 var x_bin_server_last, wf_swallow = 0;
 
 function waterfall_add(data_raw, audioFFT)
@@ -9872,10 +9964,10 @@ function smeter_init(force_no_agc_thresh_smeter)
 	   line_stroke(sMeter_ctx, 0, 5, "black", 0,y, w,y);
 	}
 	kiwi_clearInterval(owrx.smeter_interval);
-	owrx.smeter_interval = setInterval(update_smeter, 100);
+	owrx.smeter_interval = setInterval(update_smeter, 33);
 }
 
-var sm_px = 0, sm_timeout = 0, sm_interval = 10;
+var sm_px = 0, sm_timeout = 0, sm_interval = 10, sm_txt_div = 0;
 var sm_ovfl_showing = false;
 //var audio_ext_adc_ovfl_test = 0;
 
@@ -9885,12 +9977,13 @@ function update_smeter()
 	var w = smeter_width;
 	var th = owrx._smeter_theme;
 	if (th) {
-	   if (sm_timeout-- <= 0) {
-	      sm_timeout = sm_interval;
-	      sm_px = Math.max(x, sm_px - 5);
-	   } else if (x >= sm_px) {
+	   if (x >= sm_px) {
 	      sm_px = x;
 	      sm_timeout = sm_interval;
+	   } else if (sm_timeout > 0) {
+	      sm_timeout--;
+	   } else {
+	      sm_px = Math.max(x, sm_px - 2.4);
 	   }
 	   smeter_draw_bar_modern(th, x, sm_px);
 	} else {
@@ -9905,7 +9998,7 @@ function update_smeter()
 	      line_stroke(sMeter_ctx, 0, 2, "black", w-x_thr,y-3, w,y-3);
 	   }
 	   
-	   if (sm_timeout-- == 0) {
+	   if (sm_timeout-- <= 0) {
 	      sm_timeout = sm_interval;
 	      if (x < sm_px) line_stroke(sMeter_ctx, 0, 5, "black", x,y, sm_px,y);
 	      sm_px = x;
@@ -9935,7 +10028,9 @@ function update_smeter()
 	   sm_ovfl_showing = false;
 	}
 	
-	w3_innerHTML('id-smeter-dbm-value', (owrx.sMeter_dBm).toFixed(0));
+	if ((++sm_txt_div % 2) === 0) {
+	   w3_innerHTML('id-smeter-dbm-value', (owrx.sMeter_dBm).toFixed(0));
+	}
 }
 
 
@@ -10696,7 +10791,7 @@ function panels_setup()
 
 
 	wf_filter = readCookie('last_wf_filter', wf_sp_menu_e.OFF);
-	spec_filter = readCookie('last_spec_filter', wf_sp_menu_e.IIR);
+	spec_filter = readCookie('last_spec_filter_v2', wf_sp_menu_e.OFF);
 	
    if (isString(spectrum_show)) {
       var ss = spectrum_show.toLowerCase();
@@ -10735,6 +10830,17 @@ function panels_setup()
          w3_slider('id-rf-attn w3-wheel', '', '', kiwi.rf_attn, -31.5, 0, 0.5, 'rf_attn_cb'), 60,
          w3_div('id-field-rf-attn class-slider'), 19
       ) +
+      '<div id="id-soft-cf-row" class="ui-rf-cf-row" style="display:' + (kiwi.soft_cf_en ? 'flex' : 'none') + '">' +
+         '<span class="w3-text-css-orange ui-rf-cf-label">RF CF</span>' +
+         '<div class="ui-rf-cf-pill">' +
+            '<button type="button" class="ui-rf-cf-step" title="Shift CF down" onclick="soft_cf_step_cb(-1)">&minus;</button>' +
+            '<input id="id-soft-cf-input" class="ui-rf-cf-input" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" value="' + (kiwi.soft_cf_kHz ? kiwi.soft_cf_kHz.toFixed(0) : '') + '" onkeydown="if(event.key===\'Enter\'){event.preventDefault();soft_cf_apply_cb();}" title="Center Frequency in kHz (live retune)">' +
+            '<span class="ui-rf-cf-unit">kHz</span>' +
+            '<button type="button" class="ui-rf-cf-step" title="Shift CF up" onclick="soft_cf_step_cb(1)">+</button>' +
+            '<button type="button" class="ui-rf-cf-apply" onclick="soft_cf_apply_cb()">Set</button>' +
+         '</div>' +
+         '<span id="id-soft-cf-status" class="ui-rf-cf-status"></span>' +
+      '</div>' +
       w3_div('ui-rf-theme-actions||id="id-rf-theme-actions"') +
       w3_hr('|border-color:grey; margin:4px 6px 4px 0') +
       w3_div('id-optbar-rf-container');
@@ -11106,6 +11212,50 @@ function rf_attn_wheel_cb()
    rf_attn_cb(null, nval);
 }
 
+function soft_cf_set_status(msg, isErr)
+{
+   var st = w3_el('id-soft-cf-status');
+   if (!st) return;
+   st.textContent = msg || '';
+   st.style.color = isErr ? '#f87171' : '#7ee2a8';
+   clearTimeout(owrx._soft_cf_tmr);
+   if (msg) owrx._soft_cf_tmr = setTimeout(function() { if (st) st.textContent = ''; }, 3000);
+}
+
+function soft_cf_apply_cb(val_kHz)
+{
+   var inp = w3_el('id-soft-cf-input');
+   var v = (val_kHz !== undefined) ? parseFloat(val_kHz) : (inp ? parseFloat(inp.value) : NaN);
+   if (!isFinite(v) || v < 100 || v > 2000000) {
+      soft_cf_set_status('Invalid', true);
+      return;
+   }
+   if (inp) inp.value = Math.round(v);
+   snd_send('SET soft_cf=' + v.toFixed(3));
+   soft_cf_set_status('Tuning...', false);
+}
+
+function soft_cf_step_cb(dir)
+{
+   var cur = kiwi.soft_cf_kHz || ((kiwi.freq_offset_kHz || 0) + rx_bw_limit() / 2000);
+   var span_kHz = rx_bw_limit() / 1000;
+   // Step by 1 MHz for wideband (>= 2 MHz SR), or half-span for narrower SR
+   var step = (span_kHz >= 2000) ? 1000 : Math.max(100, Math.round(span_kHz * 0.5 / 50) * 50);
+   var min_cf = Math.max(100, span_kHz * 0.5);
+   var next = Math.max(min_cf, cur + dir * step);
+   soft_cf_apply_cb(next);
+}
+
+function soft_cf_sync_ui()
+{
+   var row = w3_el('id-soft-cf-row');
+   if (row) row.style.display = kiwi.soft_cf_en ? 'flex' : 'none';
+   var inp = w3_el('id-soft-cf-input');
+   if (inp && isFinite(kiwi.soft_cf_kHz) && document.activeElement !== inp) {
+      inp.value = Math.round(kiwi.soft_cf_kHz);
+   }
+}
+
 
 ////////////////////////////////
 // waterfall / spectrum controls
@@ -11174,7 +11324,7 @@ function wf_gnd_cb(path, idx, first)
 var wf_sp_param = 0;
 var wf_param = 0, sp_param = 0;
 var wf_sp_which = 0;   // 0 = spectrum, 1 = waterfall
-var wf_filter = 0, spec_filter = 0;
+var wf_filter = 3, spec_filter = 3; // OFF by default
 var wf_sp_menu_s = [ 'IIR', 'MMA', 'EMA', 'off' ];
 var wf_sp_menu_e = { IIR:0, MMA:1, EMA:2, OFF:3 };
 var wf_sp_slider_s = [ 'gain', 'avgs', 'avgs', '' ];
@@ -11231,7 +11381,7 @@ function wf_sp_menu_cb(path, idx, first, param)    // param indicated which menu
    // update button and slider to match which menu was changed
    wf_sp_slider_cb('id-wf-sp-slider', val, /* done */ true, /* first */ false);
    toggle_or_set_wf_sp_button(toggle_e.SET, wf_sp_which);
-	writeCookie(wf_sp_which? 'last_wf_filter':'last_spec_filter', f_val.toString());
+	writeCookie(wf_sp_which? 'last_wf_filter':'last_spec_filter_v2', f_val.toString());
 
 	if (wf_sp_which) need_clear_wfavg = true; else spec.need_clear_avg = true;
    freqset_select();
@@ -11277,8 +11427,8 @@ function wf_sp_slider_cb(path, val, done, first)
    if (val == undefined || isNaN(val)) {
       val = f_p[f+'_def'];
       //console.log('wf_sp_slider_cb using default='+ val +'('+ typeof(val) +') which='+ wf_sp_which);
-      var lsf = parseFloat(readCookie(wf_sp_which? 'last_wf_filter':'last_spec_filter'));
-      var lsfp = parseFloat(readCookie(wf_sp_which? 'last_wf_filter_param':'last_spec_filter_param'));
+      var lsf = parseFloat(readCookie(wf_sp_which? 'last_wf_filter':'last_spec_filter_v2'));
+      var lsfp = parseFloat(readCookie(wf_sp_which? 'last_wf_filter_param':'last_spec_filter_param_v2'));
       if (lsf == f_val && !isNaN(lsfp)) {
          //console.log('wf_sp_slider_cb USING READ_COOKIE last_filter_param='+ lsfp);
          val = lsfp;
@@ -11295,7 +11445,7 @@ function wf_sp_slider_cb(path, val, done, first)
 
    if (done) {
 	   //console.log('wf_sp_slider_cb DONE WRITE_COOKIE last_filter_param='+ val.toFixed(2) +' which='+ wf_sp_which);
-	   writeCookie(wf_sp_which? 'last_wf_filter_param':'last_spec_filter_param', val.toFixed(2));
+	   writeCookie(wf_sp_which? 'last_wf_filter_param':'last_spec_filter_param_v2', val.toFixed(2));
       freqset_select();
    }
 
@@ -12906,8 +13056,43 @@ function owrx_msg_cb(param, ws)     // #msg-proc
 		case "max_thr":
 			owrx.overload_mute = Math.round(+param[1]);
 			break;
-		case "freq_offset":     // sent this way for benefit of kiwirecorder
+		case "freq_offset":
+		   {
+		      var new_off = parseFloat(param[1]);
+		      if (isFinite(new_off) && Math.abs(new_off - (kiwi.freq_offset_kHz || 0)) > 0.001) {
+		         var old_rf_kHz = isFinite(freq_displayed_Hz) ? ((freq_displayed_Hz + (kiwi.freq_offset_Hz || 0)) / 1000) : NaN;
+		         kiwi_set_freq_offset(new_off);
+		         if (typeof cfg !== 'undefined' && cfg) cfg.freq_offset = new_off;
+		         if (waterfall_setup_done) {
+		            owrx._spec_lin_avg = null;
+		            need_clear_wfavg = true;
+		            spec.clear_avg = true;
+		            var span_kHz = rx_bw_limit() / 1000;
+		            var target_base_kHz = (isFinite(old_rf_kHz) && old_rf_kHz >= new_off + 1 && old_rf_kHz <= new_off + span_kHz - 1)
+		               ? (old_rf_kHz - new_off)
+		               : (span_kHz * 0.5);
+		            mkscale();
+		            try { resize_scale(); } catch(e) {}
+		            try { ext_tune(target_base_kHz, cur_mode, ext_zoom.CUR); } catch(e) {}
+		            soft_cf_set_status('OK', false);
+		         }
+		      }
+		   }
 			break;
+		case "soft_cf":
+		   kiwi.soft_cf_kHz = parseFloat(param[1]);
+		   soft_cf_sync_ui();
+		   break;
+		case "soft_cf_en":
+		   kiwi.soft_cf_en = (+param[1] != 0);
+		   soft_cf_sync_ui();
+		   break;
+		case "soft_cf_deny":
+		   {
+		      var dc = +param[1];
+		      soft_cf_set_status(dc === 1 ? 'Local/pwd only' : (dc === 2 ? 'Fixed baseband' : 'Out of range'), true);
+		   }
+		   break;
 		case "last_community_download":
 		   dx.last_community_download = decodeURIComponent(param[1]);
 		   break;
