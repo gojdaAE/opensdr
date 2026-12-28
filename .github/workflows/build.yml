@@ -21,7 +21,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             ca-certificates curl git \
-            build-essential cmake pkg-config perl \
+            build-essential cmake pkg-config perl python3 \
             libfftw3-dev zlib1g-dev libfdk-aac-dev \
             libcurl4-openssl-dev libssl-dev \
             libconfig++-dev libsqlite3-dev libusb-1.0-0
