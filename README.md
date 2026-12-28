@@ -1,144 +1,229 @@
-# OpenSDR (Native Multi-User WebSDR Server)
+# OpenSDR
 
-Нативный кроссплатформенный (**Windows x64** и **Linux x86_64 / ARM64**) веб-приёмник с программным SDR-движком (DDC), прямой поддержкой **RX-888 MkII**, **SDRplay API v3**, **RTL-SDR** (не проверено на реальном железе), приёмом сырого IQ по **TCP** (GNU Radio / SoapySDR) и общим FFT-водопадом на **100+ одновременных пользователей**.
+Нативный кроссплатформенный веб-приёмник (**Windows x64** и **Linux x86_64**) с программным DDC-движком, прямой поддержкой **SDRplay**, **RX-888 MkII**, **RTL-SDR** и **TCP IQ**, рассчитанный на **100+ одновременных пользователей** на обычном ПК.
 
-Репозиторий проекта: [github.com/gojdaAE/opensdr](https://github.com/gojdaAE/opensdr)
-
-Кратко: взяты исходники [RaspSDR/server](https://github.com/RaspSDR/server), снято ограничение WF_FPS_MAX, исправлены проблемы рендера WF, исправлен режим Audio FFT, исправлена проблема попадания в полосу тех сигналов, которых там быть не должно. Водопад переделан так, что он генерируется не под каждого юзера, а в общем и для всех, что позволило почти полностью снять ограничение на количество юзеров, на данный момент поддерживается до 128 юзеров. (За глаза любому вебсдру?). Сделан порт под win64. Вырезана консоль, подправлен фронтенд.
-
-
-
-## Основные возможности
-
-- **Нативный Windows x64 (`websdr.exe`) и Linux (`websdr.bin`, x86_64 / ARM64)**.
-- **Прямой RX-888 MkII USB 3.0 мост (`SDDC_FX3.img` + `libusb-1.0.dll` в комплекте)** — автоматическая загрузка прошивки FX3 в RAM (`04b4:00f3 → 04b4:00f1`), полный КВ-диапазон **0–32 МГц** (`64 MSPS` / `64.8 MSPS` / `32 MSPS`), DAT-31 аттенюатор `0..31.5 дБ`, AD8370 VGA, PGA, Dither, Randomizer, HF Bias-T.
-- **Прямой SDRplay API v3 мост** — до `10 MSPS`, ручной IFGR/LNA или AGC, выбор антенны, MW/FM & DAB Notch, Bias-T, PPM.
-- **Прямой RTL-SDR мост (`rtlsdr.dll` в комплекте)** — до `3.2 MSPS` (`2.048` / `2.4 MSPS` оптимально), ручное/авто усиление, Direct Sampling (`Q-branch` для КВ на Blog V3; `0` для Blog V4), RTL AGC, PPM, Bias-T.
-- **TCP IQ вход** (`cf32` / `cs16`, `48 kSPS .. 10 MSPS`) — подключение из GNU Radio, SoapySDR или любого IQ-стримера + встроенная RF-песочница при отсутствии железа.
-- **Общий по-зумовый FFT водопада (`SOFT_WF_PYRAMID=1`)** — отдельный точный Blackman-Harris (`-92 дБ`) FFT на каждый активный зум `z0..z13`, выдерживает **100+ пользователей с водопадами при ~20–25% загрузки Ryzen 5 5600**.
-- **Web-управление железом** — вкладка **SDR** прямо в `/admin` (редактирует `opensdr.conf`, пресеты, сохранение и автоматический перезапуск сервера).
-- **Обновлённый фронтенд и 10 тем оформления** — `Midnight`, `Obsidian OLED`, `Phosphor Green`, `Ember`, `Nord`, `Dracula`, `Synthwave`, `Cloud`, `Daylight`, `Classic`.
+![OpenSDR Web UI](docs/screenshot.jpg)
 
 ---
 
-## Быстрый старт (Windows x64)
+## Возможности
 
-1. Скачай и распакуй архив **`OpenSDR-win64.zip`** из раздела **Releases** в папку без кириллицы в пути (например, `C:\OpenSDR\`).
-2. **Подготовка драйвера (по твоему железу):**
-   - **RX-888 MkII:** `SDDC_FX3.img` и `libusb-1.0.dll` уже лежат в архиве! Подключи приёмник в **синий USB 3.0** порт и поставь драйвер **WinUSB** через [Zadig](https://zadig.akeo.ie/) на устройство Cypress FX3 (`04B4:00F3` и после первой загрузки на `04B4:00F1`).
-   - **RTL-SDR:** библиотеки `rtlsdr.dll` и `libusb-1.0.dll` уже лежат в архиве! Убедись только, что на донгл поставлен драйвер **WinUSB** через [Zadig](https://zadig.akeo.ie/).
-   - **SDRplay / MSI.SDR:** установи официальный **SDRplay API v3** (64-bit) — нужна библиотека `C:\Program Files\SDRplay\API\x64\sdrplay_api.dll` и служба `SDRplay API Service`.
-   - **Без USB-железа:** сервер сам поднимется в режиме TCP IQ / встроенной песочницы.
-3. Запусти **`run_opensdr.bat`**.
-4. Открой в браузере:
+- **Высокая производительность (до 128 пользователей):** общий по-зумовый FFT (`z0..z8`) и частотный Zoom-DDC (`z9..z14`) на **2048 px** без сжатия и дублей строк при **35 FPS** — нагрузка на Ryzen 5 5600 при 100 пользователях составляет ~20–25%.
+- **Прямая работа с железом без промежуточных серверов:**
+  - **SDRplay / MSI.SDR** (API v3, до `10 MSPS`, ручной IFGR/LNA с жёсткой блокировкой гейна или AGC, выбор антенны, Notch, Bias-T).
+  - **RX-888 MkII** (USB 3.0, до `64 MSPS`, весь КВ `0–32 МГц` сразу, автозагрузка `SDDC_FX3.img`, DAT-31 аттенюатор, VGA, PGA, Dither, Randomizer).
+  - **RTL-SDR** (до `3.2 MSPS`, Blog V3 Direct Sampling / Blog V4, смещение частоты для конвертеров `RTLSDR_OFFSET`, Bias-T).
+  - **TCP IQ** (`cf32` / `cs16`) для подключения из GNU Radio / SoapySDR + встроенная RF-песочница при отсутствии USB-железа.
+- **Современный интерфейс:** 10 тем оформления, HiDPI-шкала частот с цветной полосой диапазонов, быстрые `35 Hz` **Spec RF / Spec AF**, отзывчивый S-метр и **live-сдвиг центральной частоты (RF CF)** прямо из клиента без перезапуска.
+- **Встроенные инструменты:** QSB-устойчивый **CW Decoder** и **CW Skimmer** с поддержкой кириллицы, клиентский и фоновый 24/7 админский **SNR-логгер** с графиком полки шума и маркерами рассвета/заката (по городу или координатам), FT8, WSPR, FAX, NAVTEX, SSTV, DRM и др.
+- **Веб-админка и автообновление:** полная настройка железа в `/admin → SDR` и обновление до последнего релиза с GitHub в `/admin → Update`.
+
+---
+
+## Поддерживаемые платформы
+
+| ОС | Архитектура | Статус |
+| --- | --- | --- |
+| **Windows 10 / 11** | `x64` (64-bit) | Готовый архив `OpenSDR-win64.zip` в [Releases](https://github.com/gojdaAE/opensdr/releases) |
+| **Linux** (Ubuntu 22.04+, Debian 12+, Mint, Arch, Fedora и др.) | `x86_64` (`GLIBC >= 2.35`) | Готовый архив `OpenSDR-linux-x86_64.tar.gz` в [Releases](https://github.com/gojdaAE/opensdr/releases) |
+| **Linux ARM64** (Raspberry Pi 4/5, Orange Pi) | `aarch64` | Сборка из исходников (`linux/build_linux.sh`) |
+| **Windows 32-bit (x86)** | `x86` | **Не поддерживается** (ограничение 2 ГБ ОЗУ на процесс и отсутствие актуальных 32-bit драйверов SDRplay API v3 / FX3) |
+
+---
+
+## Установка на Windows (x64)
+
+### 1. Распаковка
+Скачай **`OpenSDR-win64.zip`** из раздела [Releases](https://github.com/gojdaAE/opensdr/releases) и распакуй в папку **без кириллицы и пробелов** (например, `C:\OpenSDR\`).
+
+### 2. Установка драйвера (выбери свой приёмник)
+
+<details open>
+<summary><b>SDRplay (RSP1 / RSP1A / RSP1B / RSP2 / RSPduo / RSPdx / клоны MSI.SDR)</b></summary>
+
+1. Скачай и установи официальный **SDRplay API v3 (64-bit)** с [sdrplay.com/api](https://www.sdrplay.com/api/).
+2. Убедись, что файл `C:\Program Files\SDRplay\API\x64\sdrplay_api.dll` существует и служба **SDRplay API Service** запущена (`services.msc`).
+3. Подключи приёмник. Никаких Zadig и дополнительных библиотек не требуется.
+
+</details>
+
+<details>
+<summary><b>RX-888 / RX-888 MkII</b></summary>
+
+Прошивка `SDDC_FX3.img` и `libusb-1.0.dll` уже лежат в архиве.
+1. Подключи приёмник **строго в синий порт USB 3.0**.
+2. Скачай [Zadig](https://zadig.akeo.ie/), включи меню `Options → List All Devices`.
+3. Найди **Cypress FX3 / WestBridge** (`USB ID: 04B4 00F3`) и установи драйвер **WinUSB**.
+4. Запусти `run_opensdr.bat` — OpenSDR загрузит прошивку `SDDC_FX3.img` в ОЗУ приёмника, после чего USB ID сменится на **`04B4 00F1`**.
+5. Если при первом старте поток не пошёл — снова открой Zadig, выбери устройство **`04B4 00F1`** (`RX888`) и также поставь на него **WinUSB**, затем перезапусти сервер.
+
+</details>
+
+<details>
+<summary><b>RTL-SDR (Blog V3 / V4 / R820T2 / R828D)</b></summary>
+
+Библиотеки `rtlsdr.dll` и `libusb-1.0.dll` уже лежат в архиве.
+1. Подключи донгл, открой [Zadig](https://zadig.akeo.ie/) → `Options → List All Devices`.
+2. Выбери **`Bulk-In, Interface (Interface 0)`** (`USB ID: 0BDA 2838` или `0BDA 2832`) и установи драйвер **WinUSB**.
+3. Для приёма КВ на **RTL-SDR Blog V3** в `/admin → SDR` выбери `Direct Sampling = Q-branch (2)`. Для **Blog V4** оставь `0` (встроенный апконвертер работает автоматически).
+
+</details>
+
+### 3. Запуск и первичная настройка
+1. Запусти **`run_opensdr.bat`**.
+2. Открой в браузере:
    - Приёмник: `http://127.0.0.1:8073/`
    - Админка: `http://127.0.0.1:8073/admin`
-5. В `/admin` открой вкладку **SDR**:
-   - Выбери источник IQ (`auto`, `sdrplay`, `rtlsdr`, `tcp`, `synth`), центральную частоту и полосу (или нажми готовый пресет).
-   - Нажми **Save & Restart** — сервер сам перечитает `opensdr.conf` и перезапустится.
-
-> **Если открываешь приёмник в интернет:** пробрось TCP-порт `8073` и обязательно установи пароль администратора во вкладке **Security** в `/admin`.
+3. В `/admin` зайди во вкладку **SDR**, выбери источник (`auto`, `sdrplay`, `rx888`, `rtlsdr`, `tcp`), частоту и полосу → нажми **Save & Restart**.
+4. Если открываешь доступ из интернета — пробрось TCP-порт `8073` и **обязательно задай пароль администратора** во вкладке **Security**.
 
 ---
 
-## Быстрый старт (Linux x86_64 / ARM64)
+## Установка на Linux (x86_64)
 
-1. Распакуй **`OpenSDR-linux-x86_64.tar.gz`** из раздела **Releases** (например, в `/opt/opensdr` или `~/opensdr`):
+Инструкция для **Ubuntu 22.04 / 24.04**, **Debian 12+**, **Linux Mint** (на других дистрибутивах пакеты ставятся аналогично через `pacman` / `dnf`).
+
+### 1. Скачивание и распаковка
+```bash
+mkdir -p ~/opensdr && cd ~/opensdr
+wget https://github.com/gojdaAE/opensdr/releases/latest/download/OpenSDR-linux-x86_64.tar.gz
+tar -xzf OpenSDR-linux-x86_64.tar.gz
+```
+
+### 2. Базовые системные библиотеки
+```bash
+sudo apt-get update
+sudo apt-get install -y libfftw3-single3 libcurl4 libfdk-aac2 zlib1g libusb-1.0-0
+```
+
+### 3. Права USB без `root` (обязательно для любого USB SDR)
+```bash
+sudo cp 99-opensdr.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules
+sudo udevadm trigger
+sudo usermod -aG plugdev "$USER"
+```
+Переподключи USB-приёмник (или перелогинься, чтобы применилась группа `plugdev`).
+
+### 4. Драйвер под конкретный приёмник
+
+<details open>
+<summary><b>SDRplay / MSI.SDR на Linux</b></summary>
+
+OpenSDR загружает `libsdrplay_api.so.3` напрямую — **никаких SoapySDR, скриптов сборки и сторонних обвязок не нужно**. Достаточно одного официального инсталлятора SDRplay:
+
+1. Скачай официальный Linux-инсталлятор **SDRplay API v3** (`SDRplay_RSP_API-Linux-3.x.run`) со страницы [sdrplay.com/api](https://www.sdrplay.com/api/) (выбери `Linux` → `x86_64`).
+2. Запусти установку (она сама поставит `libsdrplay_api.so.3`, udev-правила и системный сервис `sdrplay`):
    ```bash
-   mkdir -p ~/opensdr && tar -xzf OpenSDR-linux-x86_64.tar.gz -C ~/opensdr
-   cd ~/opensdr
+   chmod +x SDRplay_RSP_API-Linux-*.run
+   sudo ./SDRplay_RSP_API-Linux-*.run
+   sudo ldconfig
    ```
-2. Установи системные runtime-библиотеки (Ubuntu / Debian / Raspberry Pi OS):
+3. Проверь, что сервис SDRplay работает:
    ```bash
-   sudo apt-get update
-   sudo apt-get install -y libfftw3-single3 libcurl4 libfdk-aac2 zlib1g libusb-1.0-0 librtlsdr0
+   sudo systemctl status sdrplay
    ```
-   - **SDRplay / MSI.SDR:** дополнительно установи официальный Linux-инсталлятор **SDRplay API v3** (ставит `libsdrplay_api.so.3` и сервис `sdrplay`).
-   - **Права USB без root (`udev`):**
-     ```bash
-     sudo cp 99-opensdr.rules /etc/udev/rules.d/
-     sudo udevadm control --reload-rules && sudo udevadm trigger
-     ```
-     *(Для RTL-SDR также при необходимости добавь `blacklist dvb_usb_rtl28xxu` в `/etc/modprobe.d/blacklist-rtlsdr.conf`.)*
-3. Запусти сервер:
+   *(Если сервис завис после переподключения USB: `sudo systemctl restart sdrplay`.)*
+
+</details>
+
+<details>
+<summary><b>RX-888 / RX-888 MkII на Linux</b></summary>
+
+Дополнительные драйверы **не требуются** — достаточно `libusb-1.0-0` и `99-opensdr.rules` (из шагов 2–3).
+1. Подключи приёмник в порт **USB 3.0**.
+2. Проверь видимость в системе:
    ```bash
-   ./run_opensdr.sh
+   lsusb | grep -i 04b4
    ```
-4. Открой `http://127.0.0.1:8073/` и `http://127.0.0.1:8073/admin` → вкладка **SDR**.
-5. *(Опционально)* Автозапуск через **systemd**:
+   Должно быть видно устройство `04b4:00f3` (загрузчик FX3) или `04b4:00f1` (уже с загруженной прошивкой `SDDC_FX3.img`).
+3. Для стабильных `64 MSPS` рекомендуется увеличить USBFS-буфер ядра (если есть пропуски):
    ```bash
-   sudo cp opensdr.service /etc/systemd/system/
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now opensdr
+   echo 0 | sudo tee /sys/module/usbcore/parameters/usbfs_memory_mb
    ```
+
+</details>
+
+<details>
+<summary><b>RTL-SDR на Linux</b></summary>
+
+1. Установи библиотеку `librtlsdr0`:
+   ```bash
+   sudo apt-get install -y librtlsdr0
+   ```
+2. Отключи встроенный DVB-TV драйвер ядра, иначе он займёт донгл раньше OpenSDR:
+   ```bash
+   echo -e "blacklist dvb_usb_rtl28xxu\nblacklist rtl2832\nblacklist rtl2830" | sudo tee /etc/modprobe.d/blacklist-rtlsdr.conf
+   sudo modprobe -r dvb_usb_rtl28xxu 2>/dev/null || true
+   ```
+3. Переподключи донгл.
+
+</details>
+
+### 5. Запуск и автозапуск (`systemd`)
+Тестовый запуск в терминале:
+```bash
+chmod +x run_opensdr.sh websdr.bin
+./run_opensdr.sh
+```
+После запуска открой `http://<IP-сервера>:8073/` и `http://<IP-сервера>:8073/admin` → вкладка **SDR**.
+
+Для постоянной работы в фоне как системный сервис (перенеси папку в `/opt/opensdr`):
+```bash
+sudo mv ~/opensdr /opt/opensdr
+sudo cp /opt/opensdr/opensdr.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now opensdr
+sudo journalctl -u opensdr -f
+```
 
 ---
 
-## Основные параметры (`opensdr.conf`)
+## Основные настройки (`opensdr.conf`)
 
-Все параметры доступны в `/admin` → вкладка **SDR**, либо вручную в `opensdr.conf`:
+Редактируются через `/admin → SDR` или вручную в `opensdr.conf`:
 
 | Параметр | По умолчанию | Описание |
 | --- | --- | --- |
 | `WEBSDR_HARNESS_PORT` | `8073` | Порт HTTP / WebSocket |
-| `SOFT_IQ_SRC` | `auto` | `auto` (SDRplay → RX-888 MkII → RTL-SDR → TCP → Synth), `rx888`, `sdrplay`, `rtlsdr`, `tcp`, `synth` |
-| `SOFT_IQ_BAND` | `auto` | Режим шкалы частот: `auto` (авто по `SOFT_IQ_CF`), `hf` (`0..30.72 МГц`), `vhf` (`30..300 МГц`), `uhf` (`300..1700 МГц`) |
-| `RX888_SR` / `RX888_ATT` / `RX888_GAIN` | `64000000` / `0` / `10` | RX-888 MkII: частота АЦП (`64M`/`64.8M`/`32M`), DAT-31 (`0..31.5 дБ`), AD8370 VGA (`-11..34 дБ`) |
-| `RX888_PGA` / `RX888_DITHER` / `RX888_RAND` | `1` / `1` / `1` | RX-888 MkII: PGA, LTC2208 dither и randomizer (`0`/`1`), `RX888_BIAS_HF=0` |
-| `SOFT_IQ_CF` | `8000000` | Центральная частота в Гц (например `8000000` = 8 МГц) |
-| `SOFT_IQ_SR` | `10000000` | Дискретизация в Гц (SDRplay: до 10M; RTL-SDR: до 3.2M, авто-кламп до `2.4M`) |
-| `SOFT_IQ_RX_CHANS` / `SOFT_IQ_WF_CHANS` | `100` / `100` | Макс. слотов аудио и водопадов (до `128`) |
-| `SOFT_WF_PYRAMID` | `1` | `1` = общий по-зумовый FFT (рекомендуется), `0` = legacy per-user DDC |
-| `SOFT_WF_WIN` | `bh` | Оконная функция ВФ: `bh` (Blackman-Harris), `blackman`, `hann` |
-| `SDRPLAY_AGC` / `SDRPLAY_USB` / `SDRPLAY_IF_GR` / `SDRPLAY_LNA` | `1` / `bulk` / `32` / `0` | Драйверное АРУ (вкл. по умолчанию), USB-режим и ручное усиление SDRplay |
-| `RTLSDR_INDEX` / `RTLSDR_GAIN` / `RTLSDR_DIRECT` | `0` / `auto` / `0` | Индекс, усиление (`auto` или дБ) и Direct Sampling (`2` = Q-branch для КВ на V3) |
-| `RTLSDR_AGC` / `RTLSDR_PPM` / `RTLSDR_BIAST` | `0` / `0` / `0` | RTL2832U AGC, коррекция ppm и Bias-T 4.5V |
-| `SOFT_IQ_PORT` / `SOFT_IQ_FMT` | `5000` / `cf32` | TCP-порт приёма сырого IQ (`cf32` или `cs16`) |
+| `SOFT_IQ_SRC` | `auto` | `auto` (SDRplay → RX-888 → RTL-SDR → TCP → Synth), `sdrplay`, `rx888`, `rtlsdr`, `tcp`, `synth` |
+| `SOFT_IQ_CF` / `SOFT_IQ_SR` | `8000000` / `10000000` | Центральная частота и Sample Rate в Гц (CF также можно двигать налету из клиента) |
+| `SOFT_IQ_RX_CHANS` / `SOFT_IQ_WF_CHANS` | `100` / `100` | Лимит одновременных аудио и водопадов (до `128`) |
+| `SOFT_WF_WIN` | `bh` | Окно ВФ: `bh` (Exact Blackman, `-68 дБ`), `bh4` (4-term BH, `-92 дБ`), `hann` |
+| `SDRPLAY_AGC` / `SDRPLAY_IF_GR` / `SDRPLAY_LNA` | `1` / `32` / `0` | АРУ (`1`/`0`), ручной IFGR (`20..59 дБ`) и LNA (`0` = макс. усиление) |
+| `SDRPLAY_USB` / `SDRPLAY_ANT` | `bulk` / `A` | Режим USB (`bulk` рекомендуется для 6–10 MSPS) и антенный порт (`A`/`B`/`C`/`HiZ`) |
+| `RX888_SR` / `RX888_ATT` / `RX888_GAIN` | `64000000` / `0` / `10` | RX-888 MkII: частота АЦП (`64M`/`64.8M`/`32M`), DAT-31 (`0..31.5 дБ`), VGA (`-11..34 дБ`) |
+| `RTLSDR_GAIN` / `RTLSDR_DIRECT` / `RTLSDR_OFFSET` | `auto` / `0` / `0` | Усиление, Direct Sampling (`2` = Q-branch для КВ V3), оффсет конвертера в Гц (напр. `-125000000`) |
+| `SOFT_IQ_PORT` / `SOFT_IQ_FMT` | `5000` / `cf32` | TCP-порт сырого IQ (`cf32` / `cs16`, `0` = выключен) |
 
 ---
 
-## Сборка из исходников (MSYS2 UCRT64)
+## Сборка из исходников
 
-### 1. Установка зависимостей в MSYS2 UCRT64
+### Windows x64 (MSYS2 UCRT64)
 ```bash
 pacman -S --needed \
-  mingw-w64-ucrt-x86_64-gcc \
-  mingw-w64-ucrt-x86_64-cmake \
-  mingw-w64-ucrt-x86_64-ninja \
-  mingw-w64-ucrt-x86_64-fftw \
-  mingw-w64-ucrt-x86_64-curl \
-  mingw-w64-ucrt-x86_64-fdk-aac \
-  mingw-w64-ucrt-x86_64-zlib \
-  mingw-w64-ucrt-x86_64-pkgconf
+  mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja \
+  mingw-w64-ucrt-x86_64-fftw mingw-w64-ucrt-x86_64-curl mingw-w64-ucrt-x86_64-fdk-aac \
+  mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-libconfig mingw-w64-ucrt-x86_64-sqlite3 \
+  mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-pkgconf perl
 ```
-
-### 2. Конфигурация и сборка (PowerShell)
 ```powershell
 $env:PATH = "C:\msys64\ucrt64\bin;C:\msys64\usr\bin;" + $env:PATH
 cmake -S . -B build-win -G Ninja -DNATIVE_HARNESS=ON -DCMAKE_BUILD_TYPE=Release
-cmake --build build-win --parallel
-```
-
-### 3. Упаковка чистого релиза `OpenSDR-win64.zip`
-```powershell
+cmake --build build-win --target websdr.bin --parallel
 powershell -ExecutionPolicy Bypass -File .\win32\build_release.ps1
 ```
 
----
-
-## Сборка из исходников (Linux x86_64 / ARM64)
-
+### Linux (`x86_64` / `aarch64`)
 ```bash
 chmod +x linux/install_deps.sh linux/build_linux.sh linux/run_opensdr.sh
 ./linux/install_deps.sh
 ./linux/build_linux.sh
 ```
 
-Скрипт соберёт `websdr.bin` (и `acarsdec`), проверит наличие `/usr/local/include/sdrplay_api.h` для нативной поддержки SDRplay API v3 и упакует готовый архив `OpenSDR-linux-<arch>.tar.gz`.
-
 ---
 
-## Базовый проект и лицензия
+## Лицензия
 
 Основано на открытом проекте [RaspSDR/server](https://github.com/RaspSDR/server) (Web-888 / KiwiSDR). См. [_LICENSE](_LICENSE) и [_COPYRIGHT](_COPYRIGHT).
-
