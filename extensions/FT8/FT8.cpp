@@ -18,6 +18,7 @@
 #include <unistd.h>
 #include <stdlib.h>
 #include <math.h>
+#include <time.h>
 #include <strings.h>
 #include <sys/mman.h>
 
@@ -101,7 +102,8 @@ static void ft8_task(void *param)
 	while (1) {
 		TaskSleepReason("wait for wakeup");
 		
-		int new_freq_kHz = (int) round(conn->freqHz/1e3);
+		ft8_conf.freq_offset_Hz = (u4_t) llround(freq_offset_kHz * 1e3);
+		int new_freq_kHz = (int) round(conn->freqHz / 1e3 + freq_offset_kHz);
 		if (e->last_freq_kHz != new_freq_kHz) {
 		    //rcprintf(rx_chan, "FT8: freq changed %d => %d\n", e->last_freq_kHz, new_freq_kHz);
 		    e->last_freq_kHz = new_freq_kHz;
@@ -178,9 +180,14 @@ bool ft8_msgs(char *msg, int rx_chan)
 	    e->debug = kiwi.dbgUs;
 	    e->proto = proto;
         conn_t *conn = rx_channels[e->rx_chan].conn;
-		e->last_freq_kHz = conn->freqHz/1e3;
-        ft8_conf.freq_offset_Hz = (u4_t) (freq_offset_kHz * 1e3);
+        ft8_conf.freq_offset_Hz = (u4_t) llround(freq_offset_kHz * 1e3);
+		e->last_freq_kHz = (int) round(conn->freqHz / 1e3 + freq_offset_kHz);
 		decode_ft8_init(rx_chan, proto);
+
+        struct timespec ts_now;
+        clock_gettime(CLOCK_REALTIME, &ts_now);
+        long long srv_ms = (long long)ts_now.tv_sec * 1000LL + (long long)(ts_now.tv_nsec / 1000000L);
+        ext_send_msg(rx_chan, false, "EXT server_utc=%lld", srv_ms);
 
 		if (ft8_conf.fst4w_test_samples != 0) {
             ext_register_receive_real_samps(ft8_file_data, rx_chan);
@@ -203,7 +210,8 @@ bool ft8_msgs(char *msg, int rx_chan)
         }
 	    e->proto = proto;
         conn_t *conn = rx_channels[e->rx_chan].conn;
-		e->last_freq_kHz = conn->freqHz/1e3;
+        ft8_conf.freq_offset_Hz = (u4_t) llround(freq_offset_kHz * 1e3);
+		e->last_freq_kHz = (int) round(conn->freqHz / 1e3 + freq_offset_kHz);
 		decode_ft8_protocol(rx_chan, conn->freqHz, proto);
 		return true;
 	}

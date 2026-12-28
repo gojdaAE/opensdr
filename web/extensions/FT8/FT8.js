@@ -121,6 +121,21 @@ function ft8_recv(data)
             ft8_error(kiwi_decodeURIComponent('FT8', param[1]));
             break;
 
+         case "server_utc":
+            {
+               var srv_ms = parseFloat(param[1]);
+               if (isFinite(srv_ms)) {
+                  var diff_s = (srv_ms - Date.now()) / 1000.0;
+                  if (Math.abs(diff_s) > 2.0) {
+                     var sign = diff_s > 0 ? '+' : '';
+                     ft8_error('Clock skew: server UTC is ' + sign + diff_s.toFixed(1) + 's vs browser (FT8 needs <= 2s — sync server NTP!)');
+                  } else {
+                     ft8_error('');
+                  }
+               }
+            }
+            break;
+
          case "test_status":
             ft8_test_state(param[1], ft8.test_progress);
             break;

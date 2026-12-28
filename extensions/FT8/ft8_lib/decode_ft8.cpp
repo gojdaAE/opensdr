@@ -428,7 +428,7 @@ static void decode(int rx_chan, const frame_ft8_t* frame, int freqHz)
                 ext_send_msg_encoded(rx_chan, false, "EXT", "chars",
                 //   22:40:30 +11.0 +2.80 1931 nnnnn  nn i.n  CQ DH1NAS JO50
                     "     UTC   SNR    dT Freq    km age msg  freq: %.2f  mode: %s\n",
-                    freqHz/1e3, ft8->protocol_s);
+                    ((double)freqHz + (double)ft8_conf.freq_offset_Hz) / 1e3, ft8->protocol_s);
                 need_header = false;
             }
 
@@ -481,9 +481,9 @@ static void decode(int rx_chan, const frame_ft8_t* frame, int freqHz)
 
                 const char *protocol = fst4w? "FST4W" : ((ft8->protocol == FTX_PROTOCOL_FT8)? "FT8" : "FT4");
                 conn_t *conn = rx_channels[rx_chan].conn;
-                u4_t freq = conn->freqHz + ft8_conf.freq_offset_Hz + freq_hz;
+                double freq_rf_hz = (double)conn->freqHz + freq_offset_kHz * 1e3 + (double)freq_hz;
                 mqtt_publish(protocol, "\"call:\":\"%s\", \"call_to\":\"%s\", \"grid\":\"%s\", \"snr\":%.1f, \"dT\":%.2f, \"freq\":%.3f, \"km\":%d, \"age\":%d",
-                    call_de, call_to, grid_de, snr, time_sec, (double) freq / 1e3, km, age);
+                    call_de, call_to, grid_de, snr, time_sec, freq_rf_hz / 1e3, km, age);
 
                 if (fst4w) {
                     ext_send_msg_encoded(rx_chan, false, "EXT", "chars",
@@ -786,5 +786,5 @@ void decode_ft8_protocol(int rx_chan, int freqHz, int proto)
     decode_ft8_init(rx_chan, proto);
     ext_send_msg_encoded(rx_chan, false, "EXT", "chars",
         "-------------------------------------------------------  new freq %.2f mode %s\n",
-        freqHz/1e3, ft8->protocol_s);
+        ((double)freqHz + (double)ft8_conf.freq_offset_Hz) / 1e3, ft8->protocol_s);
 }

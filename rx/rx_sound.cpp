@@ -333,14 +333,23 @@ void c2s_sound(void* param) {
 #endif
 
     nbuf_t* nb = NULL;
+#ifdef NATIVE_HARNESS
+    uint32_t snd_cf_seq = fpga_soft_sdr_cf_seq();
+#endif
 
     while (TRUE) {
         double f_phase;
         u64_t i_phase;
+#ifdef NATIVE_HARNESS
+        uint32_t cur_cf_seq = fpga_soft_sdr_cf_seq();
+        bool cf_changed = (cur_cf_seq != snd_cf_seq);
+        if (cf_changed) snd_cf_seq = cur_cf_seq;
+#else
+        bool cf_changed = false;
+#endif
 
-        // reload freq NCO if adc clock has been corrected
-        // reload freq NCO if spectral inversion changed
-        if (s->freq >= 0 && (adc_clock_corrected != conn->adc_clock_corrected || s->spectral_inversion != kiwi.spectral_inversion)) {
+        // reload freq NCO if adc clock has been corrected, spectral inversion changed, or live CF shifted
+        if (s->freq >= 0 && (cf_changed || adc_clock_corrected != conn->adc_clock_corrected || s->spectral_inversion != kiwi.spectral_inversion)) {
             // cprintf(conn, "SND UPD adc_clock_corrected=%lf conn->adc_clock_corrected=%lf\n", adc_clock_corrected, conn->adc_clock_corrected);
             adc_clock_corrected = conn->adc_clock_corrected;
             s->spectral_inversion = kiwi.spectral_inversion;
