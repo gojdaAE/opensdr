@@ -5123,3 +5123,327 @@
    height: 1px;
    background: rgba(240, 246, 252, 0.42);
 }
+
+/* ================================
+   Admin: Autorun Bot Logs
+   ================================ */
+.ui-botlog-kpi-grid {
+   display: grid;
+   grid-template-columns: repeat(4, minmax(0, 1fr));
+   gap: 12px;
+   margin-bottom: 14px;
+}
+
+.ui-botlog-kpi {
+   background: rgba(14, 21, 30, 0.82);
+   border: 1px solid rgba(138, 180, 248, 0.16);
+   border-radius: 10px;
+   padding: 12px 14px;
+   display: flex;
+   flex-direction: column;
+   gap: 4px;
+}
+
+.ui-botlog-kpi-label {
+   font-size: 11px;
+   font-weight: 600;
+   text-transform: uppercase;
+   letter-spacing: 0.06em;
+   color: #8fa3b8;
+}
+
+.ui-botlog-kpi-value {
+   font-family: "Google Sans Code", ui-monospace, Consolas, monospace;
+   font-size: 22px;
+   font-weight: 700;
+   color: #f0f6fc;
+   line-height: 1.2;
+   display: flex;
+   align-items: center;
+   gap: 8px;
+}
+
+.ui-botlog-kpi-sub {
+   font-size: 12px;
+   color: #93a7bd;
+   white-space: nowrap;
+   overflow: hidden;
+   text-overflow: ellipsis;
+}
+
+.ui-botlog-dot {
+   width: 9px;
+   height: 9px;
+   border-radius: 50%;
+   display: inline-block;
+   flex-shrink: 0;
+}
+
+.ui-botlog-dot.is-on {
+   background: #34d399;
+   box-shadow: 0 0 8px rgba(52, 211, 153, 0.75);
+}
+
+.ui-botlog-dot.is-warn {
+   background: #f59e0b;
+   box-shadow: 0 0 6px rgba(245, 158, 11, 0.6);
+}
+
+.ui-botlog-dot.is-off {
+   background: #64748b;
+}
+
+.ui-botlog-bots-grid {
+   display: grid;
+   grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+   gap: 10px;
+}
+
+.ui-botlog-bot-card {
+   background: rgba(10, 16, 24, 0.85);
+   border: 1px solid rgba(148, 163, 184, 0.18);
+   border-radius: 9px;
+   padding: 10px 12px;
+   display: flex;
+   flex-direction: column;
+   gap: 6px;
+}
+
+.ui-botlog-bot-head {
+   display: flex;
+   align-items: center;
+   justify-content: space-between;
+   gap: 8px;
+}
+
+.ui-botlog-bot-title {
+   display: flex;
+   align-items: center;
+   gap: 6px;
+   font-weight: 600;
+   font-size: 13px;
+   color: #eef4fa;
+}
+
+.ui-botlog-bot-meta {
+   display: flex;
+   flex-wrap: wrap;
+   gap: 8px;
+   font-family: "Google Sans Code", ui-monospace, Consolas, monospace;
+   font-size: 11.5px;
+   color: #9cb0c5;
+}
+
+.ui-botlog-bot-empty {
+   padding: 14px 16px;
+   border: 1px dashed rgba(148, 163, 184, 0.28);
+   border-radius: 9px;
+   background: rgba(10, 16, 24, 0.45);
+   color: #9cb0c5;
+   font-size: 13px;
+   display: flex;
+   align-items: center;
+   justify-content: space-between;
+   flex-wrap: wrap;
+   gap: 10px;
+}
+
+.ui-botlog-toolbar {
+   display: flex;
+   flex-wrap: wrap;
+   align-items: center;
+   justify-content: space-between;
+   gap: 10px;
+   margin-bottom: 10px;
+}
+
+.ui-botlog-filters {
+   display: flex;
+   flex-wrap: wrap;
+   align-items: center;
+   gap: 8px;
+}
+
+.ui-botlog-pills {
+   display: inline-flex;
+   align-items: center;
+   background: rgba(10, 16, 24, 0.9);
+   border: 1px solid rgba(148, 163, 184, 0.2);
+   border-radius: 8px;
+   padding: 2px;
+   gap: 2px;
+}
+
+.ui-botlog-pill {
+   border: 0;
+   background: transparent;
+   color: #9cb0c5;
+   font-size: 12px;
+   font-weight: 600;
+   padding: 4px 10px;
+   border-radius: 6px;
+   cursor: pointer;
+   transition: background 0.14s ease, color 0.14s ease;
+   white-space: nowrap;
+}
+
+.ui-botlog-pill:hover {
+   color: #f0f6fc;
+   background: rgba(138, 180, 248, 0.12);
+}
+
+.ui-botlog-pill.is-active {
+   color: #0b1118;
+   background: #7cc4fa;
+}
+
+.ui-botlog-search {
+   min-width: 210px;
+   max-width: 280px;
+   padding: 5px 10px !important;
+   font-size: 12.5px !important;
+}
+
+.ui-botlog-table-wrap {
+   max-height: 580px;
+   overflow: auto;
+   border: 1px solid rgba(148, 163, 184, 0.18);
+   border-radius: 9px;
+   background: #0a0f16;
+}
+
+.ui-botlog-table {
+   width: 100%;
+   border-collapse: collapse;
+   font-size: 12.5px;
+   color: #d9e4f0;
+}
+
+.ui-botlog-table thead th {
+   position: sticky;
+   top: 0;
+   z-index: 2;
+   background: #111a26;
+   color: #96adc4;
+   font-size: 11px;
+   font-weight: 700;
+   text-transform: uppercase;
+   letter-spacing: 0.05em;
+   text-align: left;
+   padding: 9px 10px;
+   border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+   white-space: nowrap;
+}
+
+.ui-botlog-table tbody td {
+   padding: 7px 10px;
+   border-bottom: 1px solid rgba(148, 163, 184, 0.09);
+   vertical-align: middle;
+   white-space: nowrap;
+}
+
+.ui-botlog-table tbody tr:hover {
+   background: rgba(124, 196, 250, 0.07);
+}
+
+.ui-botlog-table tbody tr.is-system {
+   background: rgba(56, 189, 248, 0.06);
+}
+
+.ui-botlog-table tbody tr.is-upload {
+   background: rgba(52, 211, 153, 0.06);
+}
+
+.ui-botlog-table tbody tr.is-error {
+   background: rgba(248, 113, 113, 0.11);
+}
+
+.ui-botlog-mono {
+   font-family: "Google Sans Code", ui-monospace, Consolas, monospace;
+   font-variant-numeric: tabular-nums;
+}
+
+.ui-botlog-msg {
+   white-space: normal !important;
+   word-break: break-word;
+   max-width: 360px;
+   font-family: "Google Sans Code", ui-monospace, Consolas, monospace;
+   font-size: 12px;
+   color: #cbd8e6;
+}
+
+.ui-botlog-badge {
+   display: inline-block;
+   padding: 2px 7px;
+   border-radius: 5px;
+   font-family: "Google Sans Code", ui-monospace, Consolas, monospace;
+   font-size: 11px;
+   font-weight: 700;
+   line-height: 1.3;
+   letter-spacing: 0.03em;
+}
+
+.ui-botlog-badge.is-ft8   { background: rgba(59, 130, 246, 0.22); color: #93c5fd; border: 1px solid rgba(59, 130, 246, 0.4); }
+.ui-botlog-badge.is-ft4   { background: rgba(6, 182, 212, 0.22);  color: #67e8f9; border: 1px solid rgba(6, 182, 212, 0.4); }
+.ui-botlog-badge.is-fst4w { background: rgba(168, 85, 247, 0.22); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.4); }
+.ui-botlog-badge.is-wspr  { background: rgba(245, 158, 11, 0.22); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.4); }
+.ui-botlog-badge.is-sys   { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }
+.ui-botlog-badge.is-up    { background: rgba(16, 185, 129, 0.2);  color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.4); }
+.ui-botlog-badge.is-err   { background: rgba(239, 68, 68, 0.24);  color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.45); }
+
+.ui-botlog-snr {
+   display: inline-block;
+   min-width: 44px;
+   text-align: right;
+   padding: 2px 6px;
+   border-radius: 5px;
+   font-family: "Google Sans Code", ui-monospace, Consolas, monospace;
+   font-size: 11.5px;
+   font-weight: 700;
+}
+
+.ui-botlog-snr.is-strong { background: rgba(16, 185, 129, 0.2);  color: #6ee7b7; }
+.ui-botlog-snr.is-good   { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; }
+.ui-botlog-snr.is-weak   { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
+.ui-botlog-snr.is-deep   { background: rgba(248, 113, 113, 0.2); color: #fca5a5; }
+
+.ui-botlog-call {
+   color: #7cc4fa;
+   font-weight: 700;
+   text-decoration: none;
+   font-family: "Google Sans Code", ui-monospace, Consolas, monospace;
+}
+
+.ui-botlog-call:hover {
+   text-decoration: underline;
+   color: #bae6fd;
+}
+
+.ui-botlog-grid {
+   color: #a5b4fc;
+   text-decoration: none;
+   font-family: "Google Sans Code", ui-monospace, Consolas, monospace;
+}
+
+.ui-botlog-grid:hover {
+   text-decoration: underline;
+}
+
+.ui-botlog-empty-row td {
+   text-align: center;
+   padding: 34px 16px !important;
+   color: #7e93a9;
+   font-size: 13px;
+}
+
+@media (max-width: 960px) {
+   .ui-botlog-kpi-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+   }
+}
+
+@media (max-width: 560px) {
+   .ui-botlog-kpi-grid {
+      grid-template-columns: 1fr;
+   }
+}

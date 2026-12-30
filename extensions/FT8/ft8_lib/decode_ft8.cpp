@@ -12,6 +12,7 @@
 #include "printf.h"
 #include "ext.h"
 #include "mqttpub.h"
+#include "autorun_log.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -434,6 +435,20 @@ static void decode(int rx_chan, const frame_ft8_t* frame, int freqHz)
 
             time_sec += ft8_conf.dT_adj;
 
+            {
+                const char *arun_band = NULL;
+                double arun_dial = 0.0;
+                if (!frame->test && ft8_is_autorun(rx_chan, &arun_band, &arun_dial)) {
+                    const char *proto_s = fst4w ? "FST4W" : ((ft8->protocol == FTX_PROTOCOL_FT8) ? "FT8" : "FT4");
+                    conn_t *conn_arun = rx_channels[rx_chan].conn;
+                    double rf_khz = (conn_arun ? ((double)conn_arun->freqHz + freq_offset_kHz * 1e3 + (double)freq_hz) / 1e3 : (arun_dial + freq_hz / 1e3));
+                    autorun_log_spot(proto_s, rx_chan, arun_band, arun_dial, rf_khz,
+                        pskr_ok ? call_de : "", pskr_ok ? call_to : "", pskr_ok ? grid_de : "",
+                        snr, time_sec, km, tx_power, uploaded, text);
+                    autorun_log_bot_inc(rx_chan, uploaded);
+                }
+            }
+
             LOG(LOG_INFO, "%02d%02d%02d %+05.1f %+4.2f %4.0f %5d  %s\n",
                 frame->tm_slot_start.tm_hour, frame->tm_slot_start.tm_min, frame->tm_slot_start.tm_sec,
                 snr, time_sec, freq_hz, km, text);
@@ -526,6 +541,14 @@ static void decode(int rx_chan, const frame_ft8_t* frame, int freqHz)
             if (diff != 0) {
                 ks = kstr_asprintf(ks, YELLOW "uploaded %d spot%s to pskreporter.info" NORM ", ",
                     diff, (diff == 1)? "" : "s");
+                const char *arun_band = NULL;
+                double arun_dial = 0.0;
+                if (ft8_is_autorun(rx_chan, &arun_band, &arun_dial)) {
+                    const char *proto_s = (ft8->protocol == FTX_PROTOCOL_FST4W) ? "FST4W" : ((ft8->protocol == FTX_PROTOCOL_FT8) ? "FT8" : "FT4");
+                    char umsg[128];
+                    snprintf(umsg, sizeof(umsg), "Uploaded %u spot%s to PSKReporter", diff, (diff == 1) ? "" : "s");
+                    autorun_log_event("upload", proto_s, rx_chan, arun_band, arun_dial, umsg);
+                }
             }
         } else
         if (num_uploads < last_num_uploads[rx_chan]) {

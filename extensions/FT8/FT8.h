@@ -57,3 +57,4 @@ bool ft8_update_vars_from_config(bool called_at_init_or_restart);
 void ft8_autorun_start(bool initial);
 void ft8_autorun_restart();
 void ft8_update_spot_count(int rx_chan, u4_t spot_count);
+bool ft8_is_autorun(int rx_chan, const char** band_out, double* dial_khz_out);

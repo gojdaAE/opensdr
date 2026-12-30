@@ -132,7 +132,7 @@ function ais_controls_setup()
    });
    ais.saved_mode = ext_get_mode();
    ais.saved_passband = ext_get_passband();
-   ext_set_mode('nnfm');
+   ext_set_mode('nfm');
    ext_set_passband(ais.pb.lo, ais.pb.hi);
    ext_send('SET start');
    ais_tune(ais_select_frequency(ext_param()));
@@ -155,7 +155,7 @@ function ais_select_frequency(param)
 
 function ais_tune(freq)
 {
-   ext_tune(freq * 1000 - kiwi.freq_offset_kHz, 'nnfm', ext_zoom.CUR);
+   ext_tune(freq * 1000 - kiwi.freq_offset_kHz, 'nfm', ext_zoom.CUR);
    ext_set_passband(ais.pb.lo, ais.pb.hi);
    ais.current_freq = freq;
    ais_update_status();

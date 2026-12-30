@@ -38,6 +38,7 @@ Boston, MA  02110-1301, USA.
 #include "debug.h"
 #include "mqttpub.h"
 #include "usage_stats.h"
+#include "autorun_log.h"
 
 #include "version.h"
 
@@ -343,6 +344,7 @@ int main(int argc, char* argv[]) {
 
     rx_server_init();
     usage_stats_init();
+    autorun_log_init();
 
     extint_setup();
 

@@ -186,7 +186,7 @@ void update_freqs(bool* update_cfg) {
                     const char* cur_m = cfg_string("init.mode", NULL, CFG_OPTIONAL);
                     bool is_ssb = (!cur_m || strcasecmp(cur_m, "lsb") == 0 || strcasecmp(cur_m, "usb") == 0);
                     if (is_ssb) {
-                        const char* new_m = (target_f >= 117000.0 && target_f <= 137000.0) ? "am" : "nbfm";
+                        const char* new_m = (target_f >= 117000.0 && target_f <= 137000.0) ? "am" : "nfm";
                         cfg_set_string("init.mode", new_m);
                     }
                     if (cur_m) cfg_string_free(cur_m);

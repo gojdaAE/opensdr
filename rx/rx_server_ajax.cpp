@@ -39,6 +39,7 @@ Boston, MA  02110-1301, USA.
 #include "data_pump.h"
 #include "rx_util.h"
 #include "security.h"
+#include "autorun_log.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -481,6 +482,13 @@ char* rx_server_ajax(struct mg_connection* mc, char* ip_forwarded) {
         break;
     }
 #endif
+
+    case AJAX_BOT_LOG: {
+        bool want_csv = (mc->query_string != NULL && strstr(mc->query_string, "csv") != NULL);
+        sb = want_csv ? autorun_log_alloc_csv() : autorun_log_alloc_json(mc->query_string);
+        if (!sb) sb = strdup(want_csv ? "id,utc,kind,proto,rx_chan,band,dial_khz,freq_khz,call,call_to,grid,snr_db,dt_sec,km,pwr_dbm,uploaded,msg\n" : "{\"bots\":[],\"stats\":{},\"entries\":[]}");
+        break;
+    }
 
     // SECURITY:
     //	Delivery restricted to the local network.

@@ -41,6 +41,7 @@ Boston, MA  02110-1301, USA.
 #include "wspr.h"
 #include "FT8.h"
 #include "usage_stats.h"
+#include "autorun_log.h"
 
 #include "data_pump.h"
 #include "ext_int.h"
@@ -1243,6 +1244,24 @@ void c2s_admin(void* param) {
                 continue;
             }
 #endif
+
+            if (strcmp(cmd, "ADM bot_log_clear") == 0) {
+                autorun_log_clear();
+                send_msg_encoded(conn, "ADM", "bot_log_ack", "{\"ok\":1,\"action\":\"cleared\"}");
+                continue;
+            }
+
+            if (strcmp(cmd, "ADM bot_restart_ft8") == 0) {
+                ft8_autorun_restart();
+                send_msg_encoded(conn, "ADM", "bot_log_ack", "{\"ok\":1,\"action\":\"ft8_restarted\"}");
+                continue;
+            }
+
+            if (strcmp(cmd, "ADM bot_restart_wspr") == 0) {
+                wspr_autorun_restart();
+                send_msg_encoded(conn, "ADM", "bot_log_ack", "{\"ok\":1,\"action\":\"wspr_restarted\"}");
+                continue;
+            }
 
 
             ////////////////////////////////

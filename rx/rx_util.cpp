@@ -857,6 +857,8 @@ void debug_init() {
  * @throws None
  */
 int rx_mode2enum(const char* mode) {
+    if (strcasecmp(mode, "nbfm") == 0 || strcasecmp(mode, "nnfm") == 0)
+        return MODE_NBFM;
     for (int i = 0; i < ARRAY_LEN(mode_lc); i++) {
         if (strcasecmp(mode, mode_lc[i]) == 0) return i;
     }

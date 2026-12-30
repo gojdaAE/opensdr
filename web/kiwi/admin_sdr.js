@@ -26,8 +26,7 @@ var admin_sdr = {
       lsn:  { c: -1350, w:  2100 },
       cw:   { c:   500, w:   400 },
       cwn:  { c:   500, w:    60 },
-      nbfm: { c:     0, w: 12000 },
-      nnfm: { c:     0, w:  6000 },
+      nfm:  { c:     0, w: 12000 },
       iq:   { c:     0, w: 10000 },
       drm:  { c:     0, w: 10000 },
       sam:  { c:     0, w:  9800 },
@@ -70,8 +69,10 @@ function config_html()
 	kiwi_get_init_settings();		// make sure defaults exist
 	
 	var init_mode = ext_get_cfg_param('init.mode', 'lsb').toUpperCase();
+	if (init_mode == 'NBFM' || init_mode == 'NNFM') init_mode = 'NFM';
    // convert from dx mode order to mode menu order
 	var mode_menu_idx = w3_array_el_seq(kiwi.mode_menu, init_mode);
+	if (mode_menu_idx < 0) mode_menu_idx = 0;
 	console.log('config_html init_mode='+ init_mode +' mode_menu_idx='+ mode_menu_idx);
 	var init_colormap = ext_get_cfg_param('init.colormap', 0);
 	var init_AM_BCB_chan = ext_get_cfg_param('init.AM_BCB_chan', 0);
@@ -361,6 +362,14 @@ function config_focus()
       }
    );
    
+   // migrate legacy nbfm/nnfm passbands to nfm
+   if (!isDefined(cfg.passbands.nfm) && isDefined(cfg.passbands.nbfm)) {
+      cfg.passbands.nfm = cfg.passbands.nbfm;
+      update = true;
+   }
+   if (isDefined(cfg.passbands.nbfm)) { delete cfg.passbands.nbfm; update = true; }
+   if (isDefined(cfg.passbands.nnfm)) { delete cfg.passbands.nnfm; update = true; }
+
    // add in newly defined modes
    w3_obj_enum(admin_sdr.pb,
       function(key, i, o) {

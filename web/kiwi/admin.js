@@ -4863,6 +4863,555 @@ function snr_log_export_png()
    a.click();
 }
 
+////////////////////////////////
+// Autorun Bot Logs (FT8 / FT4 / FST4W / WSPR)
+////////////////////////////////
+
+var bot_log_state = {
+   data: null,
+   proto: 'ALL',
+   kind: 'ALL',
+   band: 'ALL',
+   search: '',
+   uploaded_only: false,
+   auto_refresh: true,
+   timer: null,
+   loading: false
+};
+
+function bot_log_esc(s)
+{
+   return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+}
+
+function bot_log_fmt_ago(nowSec, tsSec)
+{
+   if (!tsSec || tsSec <= 0) return '—';
+   var d = Math.max(0, Math.floor((nowSec || Math.floor(Date.now() / 1000)) - tsSec));
+   if (d < 60) return d + 's ago';
+   if (d < 3600) return Math.floor(d / 60) + 'm ' + (d % 60) + 's ago';
+   var h = Math.floor(d / 3600);
+   var m = Math.floor((d % 3600) / 60);
+   if (h < 48) return h + 'h ' + m + 'm';
+   return Math.floor(h / 24) + 'd ' + (h % 24) + 'h';
+}
+
+function bot_log_fmt_dur(nowSec, startSec)
+{
+   if (!startSec || startSec <= 0) return '—';
+   var d = Math.max(0, Math.floor((nowSec || Math.floor(Date.now() / 1000)) - startSec));
+   var h = Math.floor(d / 3600);
+   var m = Math.floor((d % 3600) / 60);
+   var s = d % 60;
+   if (h >= 24) return Math.floor(h / 24) + 'd ' + (h % 24) + 'h';
+   if (h > 0) return h + 'h ' + m + 'm';
+   if (m > 0) return m + 'm ' + s + 's';
+   return s + 's';
+}
+
+function bot_log_proto_cls(proto)
+{
+   var p = String(proto || '').toUpperCase();
+   if (p === 'FT8') return 'is-ft8';
+   if (p === 'FT4') return 'is-ft4';
+   if (p === 'FST4W') return 'is-fst4w';
+   if (p === 'WSPR' || p === 'IWBP') return 'is-wspr';
+   return 'is-sys';
+}
+
+function bot_log_snr_cls(snr)
+{
+   if (snr >= -5) return 'is-strong';
+   if (snr >= -12) return 'is-good';
+   if (snr >= -18) return 'is-weak';
+   return 'is-deep';
+}
+
+function bot_log_html()
+{
+   var kpis =
+      '<div class="ui-botlog-kpi-grid">' +
+         '<div class="ui-botlog-kpi">' +
+            '<div class="ui-botlog-kpi-label">Active Bots</div>' +
+            '<div class="ui-botlog-kpi-value" id="id-botlog-kpi-bots"><span class="ui-botlog-dot is-off"></span><span>0 / 0</span></div>' +
+            '<div class="ui-botlog-kpi-sub" id="id-botlog-kpi-bots-sub">Waiting for status...</div>' +
+         '</div>' +
+         '<div class="ui-botlog-kpi">' +
+            '<div class="ui-botlog-kpi-label">Decoded Spots</div>' +
+            '<div class="ui-botlog-kpi-value" id="id-botlog-kpi-spots">0</div>' +
+            '<div class="ui-botlog-kpi-sub" id="id-botlog-kpi-spots-sub">1h: 0 · 24h: 0</div>' +
+         '</div>' +
+         '<div class="ui-botlog-kpi">' +
+            '<div class="ui-botlog-kpi-label">Unique Calls &amp; Uploads</div>' +
+            '<div class="ui-botlog-kpi-value" id="id-botlog-kpi-unique">0</div>' +
+            '<div class="ui-botlog-kpi-sub" id="id-botlog-kpi-uploads-sub">0 uploaded to PSKR / WSPRnet</div>' +
+         '</div>' +
+         '<div class="ui-botlog-kpi">' +
+            '<div class="ui-botlog-kpi-label">Best DX</div>' +
+            '<div class="ui-botlog-kpi-value" id="id-botlog-kpi-dx">—</div>' +
+            '<div class="ui-botlog-kpi-sub" id="id-botlog-kpi-dx-sub">No distance records yet</div>' +
+         '</div>' +
+      '</div>';
+
+   var bots_body =
+      '<div class="ui-botlog-toolbar">' +
+         '<div class="ui-botlog-filters">' +
+            '<button type="button" class="w3-btn ui-button" onclick="bot_log_fetch(true)">Refresh</button>' +
+            '<label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#b8c8d8;cursor:pointer;padding:0 4px">' +
+               '<input id="id-botlog-auto" type="checkbox" checked onchange="bot_log_toggle_auto(this.checked)"> Auto 3s' +
+            '</label>' +
+            '<button type="button" class="w3-btn ui-button" onclick="bot_log_export_csv()">Export CSV</button>' +
+            '<button type="button" class="w3-btn w3-aqua" onclick="bot_log_restart(\'ft8\')">Restart FT8/FT4</button>' +
+            '<button type="button" class="w3-btn w3-aqua" onclick="bot_log_restart(\'wspr\')">Restart WSPR</button>' +
+            '<button type="button" class="w3-btn w3-red" onclick="bot_log_clear()">Clear Log</button>' +
+         '</div>' +
+         '<div id="id-botlog-action-msg" class="ui-admin-control-help" style="margin:0"></div>' +
+      '</div>' +
+      '<div id="id-botlog-bots-list" class="ui-botlog-bots-grid"></div>';
+
+   var table_body =
+      '<div class="ui-botlog-toolbar">' +
+         '<div class="ui-botlog-filters">' +
+            '<div class="ui-botlog-pills" id="id-botlog-proto-pills">' +
+               '<button type="button" class="ui-botlog-pill is-active" data-proto="ALL" onclick="bot_log_set_proto(\'ALL\')">All</button>' +
+               '<button type="button" class="ui-botlog-pill" data-proto="FT8" onclick="bot_log_set_proto(\'FT8\')">FT8</button>' +
+               '<button type="button" class="ui-botlog-pill" data-proto="FT4" onclick="bot_log_set_proto(\'FT4\')">FT4</button>' +
+               '<button type="button" class="ui-botlog-pill" data-proto="FST4W" onclick="bot_log_set_proto(\'FST4W\')">FST4W</button>' +
+               '<button type="button" class="ui-botlog-pill" data-proto="WSPR" onclick="bot_log_set_proto(\'WSPR\')">WSPR</button>' +
+            '</div>' +
+            '<div class="ui-botlog-pills" id="id-botlog-kind-pills">' +
+               '<button type="button" class="ui-botlog-pill is-active" data-kind="ALL" onclick="bot_log_set_kind(\'ALL\')">All</button>' +
+               '<button type="button" class="ui-botlog-pill" data-kind="spot" onclick="bot_log_set_kind(\'spot\')">Spots</button>' +
+               '<button type="button" class="ui-botlog-pill" data-kind="upload" onclick="bot_log_set_kind(\'upload\')">Uploads</button>' +
+               '<button type="button" class="ui-botlog-pill" data-kind="system" onclick="bot_log_set_kind(\'system\')">System</button>' +
+            '</div>' +
+            '<select id="id-botlog-band" class="w3-select ui-input" style="width:auto;padding:4px 8px;font-size:12px" onchange="bot_log_set_band(this.value)">' +
+               '<option value="ALL">All bands</option>' +
+            '</select>' +
+            '<input id="id-botlog-search" type="text" class="w3-input ui-input ui-botlog-search" placeholder="Search callsign, grid, message..." oninput="bot_log_set_search(this.value)">' +
+            '<label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#b8c8d8;cursor:pointer">' +
+               '<input id="id-botlog-up-only" type="checkbox" onchange="bot_log_set_uploaded(this.checked)"> Uploaded only' +
+            '</label>' +
+         '</div>' +
+         '<div id="id-botlog-count" style="font-size:12px;color:#8fa3b8" class="ui-botlog-mono">0 entries</div>' +
+      '</div>' +
+      '<div class="ui-botlog-table-wrap">' +
+         '<table class="ui-botlog-table">' +
+            '<thead><tr>' +
+               '<th>UTC</th>' +
+               '<th>Mode</th>' +
+               '<th>Band</th>' +
+               '<th>Freq (kHz)</th>' +
+               '<th>SNR</th>' +
+               '<th>dT</th>' +
+               '<th>Callsign</th>' +
+               '<th>Grid</th>' +
+               '<th>DX</th>' +
+               '<th>Message / Event</th>' +
+               '<th>Report</th>' +
+            '</tr></thead>' +
+            '<tbody id="id-botlog-tbody"><tr class="ui-botlog-empty-row"><td colspan="11">Loading bot logs...</td></tr></tbody>' +
+         '</table>' +
+      '</div>';
+
+   var body =
+      kpis +
+      '<div class="ui-admin-section-grid">' +
+         admin_section('Active Autorun Bots',
+            'Статус фоновых декодеров FT8, FT4, FST4W и WSPR/IWBP и управление перезапуском.',
+            bots_body, 'ui-admin-section-wide') +
+         admin_section('Decoded Spots &amp; Bot Activity Log',
+            'История декодов и системных событий авторан-ботов (сохраняется в config/autorun_log.jsonl, до 2000 записей).',
+            table_body, 'ui-admin-section-wide') +
+      '</div>';
+
+   var header =
+      '<div class="ui-admin-page-header">' +
+         '<div><h2>Autorun Bot Logs</h2><p id="id-botlog-subtitle">Loading reporter configuration...</p></div>' +
+      '</div>';
+
+   return w3_div('id-bot_log w3-hide ui-admin-page', header + body);
+}
+
+function bot_log_focus()
+{
+   bot_log_fetch(true);
+   bot_log_restart_timer();
+}
+
+function bot_log_blur()
+{
+   if (bot_log_state.timer) {
+      clearInterval(bot_log_state.timer);
+      bot_log_state.timer = null;
+   }
+}
+
+function bot_log_restart_timer()
+{
+   if (bot_log_state.timer) {
+      clearInterval(bot_log_state.timer);
+      bot_log_state.timer = null;
+   }
+   if (!bot_log_state.auto_refresh) return;
+   bot_log_state.timer = setInterval(function() {
+      var el = w3_el('id-bot_log');
+      if (el && !el.classList.contains('w3-hide')) {
+         bot_log_fetch(false);
+      }
+   }, 3000);
+}
+
+function bot_log_toggle_auto(on)
+{
+   bot_log_state.auto_refresh = !!on;
+   bot_log_restart_timer();
+}
+
+function bot_log_set_proto(p)
+{
+   bot_log_state.proto = p;
+   var wrap = w3_el('id-botlog-proto-pills');
+   if (wrap) {
+      var btns = wrap.querySelectorAll('button[data-proto]');
+      for (var i = 0; i < btns.length; i++) {
+         btns[i].classList.toggle('is-active', btns[i].getAttribute('data-proto') === p);
+      }
+   }
+   bot_log_render_table();
+}
+
+function bot_log_set_kind(k)
+{
+   bot_log_state.kind = k;
+   var wrap = w3_el('id-botlog-kind-pills');
+   if (wrap) {
+      var btns = wrap.querySelectorAll('button[data-kind]');
+      for (var i = 0; i < btns.length; i++) {
+         btns[i].classList.toggle('is-active', btns[i].getAttribute('data-kind') === k);
+      }
+   }
+   bot_log_render_table();
+}
+
+function bot_log_set_band(b)
+{
+   bot_log_state.band = b || 'ALL';
+   bot_log_render_table();
+}
+
+function bot_log_set_search(q)
+{
+   bot_log_state.search = String(q || '').trim().toLowerCase();
+   bot_log_render_table();
+}
+
+function bot_log_set_uploaded(on)
+{
+   bot_log_state.uploaded_only = !!on;
+   bot_log_render_table();
+}
+
+function bot_log_open_ext_config()
+{
+   w3_click_nav('extensions', 'admin_nav');
+}
+
+function bot_log_export_csv()
+{
+   window.open('/bot_log?csv=1&_=' + Date.now(), '_blank');
+}
+
+function bot_log_restart(which)
+{
+   var msgEl = w3_el('id-botlog-action-msg');
+   if (which === 'ft8') {
+      if (msgEl) msgEl.textContent = 'Restarting FT8/FT4/FST4W autorun bots...';
+      ext_send('ADM bot_restart_ft8');
+   } else if (which === 'wspr') {
+      if (msgEl) msgEl.textContent = 'Restarting WSPR autorun bots...';
+      ext_send('ADM bot_restart_wspr');
+   }
+   setTimeout(function() { bot_log_fetch(true); }, 3500);
+}
+
+function bot_log_clear()
+{
+   if (!confirm('Clear all stored autorun bot logs (config/autorun_log.jsonl)?')) return;
+   ext_send('ADM bot_log_clear');
+}
+
+function bot_log_ack_cb(o)
+{
+   var msgEl = w3_el('id-botlog-action-msg');
+   if (msgEl && o && o.action) {
+      if (o.action === 'cleared') msgEl.textContent = 'Bot log cleared.';
+      else if (o.action === 'ft8_restarted') msgEl.textContent = 'FT8/FT4/FST4W bots restarted.';
+      else if (o.action === 'wspr_restarted') msgEl.textContent = 'WSPR bots restarted.';
+   }
+   bot_log_fetch(true);
+}
+
+function bot_log_fetch(force)
+{
+   if (bot_log_state.loading && !force) return;
+   bot_log_state.loading = true;
+   fetch('/bot_log?limit=1000&_=' + Date.now(), { cache: 'no-store' })
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+         bot_log_state.loading = false;
+         bot_log_state.data = data || {};
+         bot_log_render();
+      })
+      .catch(function(err) {
+         bot_log_state.loading = false;
+         console.log('bot_log_fetch error:', err);
+      });
+}
+
+function bot_log_render()
+{
+   var d = bot_log_state.data || {};
+   var rep = d.reporter || {};
+   var bots = Array.isArray(d.bots) ? d.bots : [];
+   var st = d.stats || {};
+   var nowSec = d.server_utc || Math.floor(Date.now() / 1000);
+
+   var subParts = [];
+   if (rep.ft8_call) subParts.push('FT8/FT4: ' + rep.ft8_call + (rep.ft8_grid ? ' (' + rep.ft8_grid + ')' : ''));
+   else subParts.push('FT8/FT4 reporter not set');
+   if (rep.wspr_call) subParts.push('WSPR: ' + rep.wspr_call + (rep.wspr_grid ? ' (' + rep.wspr_grid + ')' : ''));
+   var utcStr = new Date(nowSec * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+   subParts.push('Updated ' + utcStr);
+   w3_innerHTML('id-botlog-subtitle', bot_log_esc(subParts.join('  ·  ')));
+
+   var totalCfg = (+rep.ft8_configured || 0) + (+rep.wspr_configured || 0);
+   var dotCls = bots.length > 0 ? 'is-on' : (totalCfg > 0 ? 'is-warn' : 'is-off');
+   w3_innerHTML('id-botlog-kpi-bots',
+      '<span class="ui-botlog-dot ' + dotCls + '"></span><span>' + bots.length + ' / ' + totalCfg + '</span>');
+   var protoSummary = [];
+   var bp = st.by_proto || {};
+   ['FT8', 'FT4', 'FST4W', 'WSPR', 'IWBP'].forEach(function(k) {
+      if (bp[k]) protoSummary.push(k + ': ' + bp[k]);
+   });
+   w3_innerHTML('id-botlog-kpi-bots-sub',
+      protoSummary.length ? bot_log_esc(protoSummary.join(' · ')) : (totalCfg > 0 ? 'Configured bots idle / waiting' : 'No autorun bots enabled'));
+
+   w3_innerHTML('id-botlog-kpi-spots', String(st.total_spots || 0));
+   w3_innerHTML('id-botlog-kpi-spots-sub',
+      'Last 1h: ' + (st.spots_1h || 0) + '  ·  Last 24h: ' + (st.spots_24h || 0));
+
+   w3_innerHTML('id-botlog-kpi-unique', String(st.unique_calls || 0));
+   w3_innerHTML('id-botlog-kpi-uploads-sub',
+      (st.total_uploads || 0) + ' uploaded to PSKReporter / WSPRnet');
+
+   if (st.best_dx_km > 0) {
+      w3_innerHTML('id-botlog-kpi-dx', Number(st.best_dx_km).toLocaleString() + ' km');
+      w3_innerHTML('id-botlog-kpi-dx-sub',
+         bot_log_esc((st.best_dx_call || '—') + ' · ' + (st.best_dx_band || '') + ' ' + (st.best_dx_proto || '')));
+   } else {
+      w3_innerHTML('id-botlog-kpi-dx', '—');
+      w3_innerHTML('id-botlog-kpi-dx-sub', 'No distance records yet');
+   }
+
+   var protoWrap = w3_el('id-botlog-proto-pills');
+   if (protoWrap) {
+      var mapCount = {
+         ALL: st.total_entries || 0,
+         FT8: bp.FT8 || 0,
+         FT4: bp.FT4 || 0,
+         FST4W: bp.FST4W || 0,
+         WSPR: (bp.WSPR || 0) + (bp.IWBP || 0)
+      };
+      var pbtns = protoWrap.querySelectorAll('button[data-proto]');
+      for (var i = 0; i < pbtns.length; i++) {
+         var key = pbtns[i].getAttribute('data-proto');
+         var cnt = mapCount[key] || 0;
+         pbtns[i].textContent = (key === 'ALL' ? 'All' : key) + (cnt > 0 ? ' (' + cnt + ')' : '');
+      }
+   }
+
+   var bandSel = w3_el('id-botlog-band');
+   if (bandSel) {
+      var bands = Array.isArray(st.bands) ? st.bands : [];
+      var curBand = bot_log_state.band;
+      var opts = '<option value="ALL">All bands</option>';
+      for (var b = 0; b < bands.length; b++) {
+         var bn = bands[b];
+         opts += '<option value="' + bot_log_esc(bn) + '"' + (bn === curBand ? ' selected' : '') + '>' + bot_log_esc(bn) + '</option>';
+      }
+      bandSel.innerHTML = opts;
+      if (curBand !== 'ALL' && bands.indexOf(curBand) === -1) {
+         bot_log_state.band = 'ALL';
+         bandSel.value = 'ALL';
+      }
+   }
+
+   var botsEl = w3_el('id-botlog-bots-list');
+   if (botsEl) {
+      if (bots.length === 0) {
+         botsEl.className = '';
+         botsEl.innerHTML =
+            '<div class="ui-botlog-bot-empty">' +
+               '<span>Нет активных авторан-ботов. Настройте позывной/QTH-локатор и слоты автозапуска во вкладке <strong>Extensions → FT8 / WSPR</strong>.</span>' +
+               '<button type="button" class="w3-btn ui-button" onclick="bot_log_open_ext_config()">Open Extensions Config</button>' +
+            '</div>';
+      } else {
+         botsEl.className = 'ui-botlog-bots-grid';
+         var bh = '';
+         for (var k = 0; k < bots.length; k++) {
+            var bot = bots[k];
+            bh +=
+               '<div class="ui-botlog-bot-card">' +
+                  '<div class="ui-botlog-bot-head">' +
+                     '<div class="ui-botlog-bot-title">' +
+                        '<span class="ui-botlog-dot is-on"></span>' +
+                        '<span class="ui-botlog-badge ' + bot_log_proto_cls(bot.proto) + '">' + bot_log_esc(bot.proto) + '</span>' +
+                        '<span>' + bot_log_esc(bot.name || (bot.proto + '-' + bot.band)) + '</span>' +
+                     '</div>' +
+                     '<span class="ui-botlog-badge is-sys">RX' + bot.rx_chan + '</span>' +
+                  '</div>' +
+                  '<div class="ui-botlog-bot-meta">' +
+                     '<span>' + Number(bot.dial_khz || 0).toFixed(2) + ' kHz</span>' +
+                     '<span>' + (bot.preempt ? 'Preemptible' : 'Dedicated') + '</span>' +
+                     '<span>Up ' + bot_log_fmt_dur(nowSec, bot.started_ts) + '</span>' +
+                  '</div>' +
+                  '<div class="ui-botlog-bot-meta">' +
+                     '<span style="color:#6ee7b7">Decoded: <strong>' + (bot.decoded || 0) + '</strong></span>' +
+                     '<span style="color:#7cc4fa">Uploaded: <strong>' + (bot.uploaded || 0) + '</strong></span>' +
+                     '<span>Last: ' + bot_log_fmt_ago(nowSec, bot.last_spot_ts) + '</span>' +
+                  '</div>' +
+               '</div>';
+         }
+         botsEl.innerHTML = bh;
+      }
+   }
+
+   bot_log_render_table();
+}
+
+function bot_log_render_table()
+{
+   var d = bot_log_state.data || {};
+   var all = Array.isArray(d.entries) ? d.entries : [];
+   var fProto = bot_log_state.proto;
+   var fKind = bot_log_state.kind;
+   var fBand = bot_log_state.band;
+   var fSearch = bot_log_state.search;
+   var fUp = bot_log_state.uploaded_only;
+
+   var rows = [];
+   for (var i = 0; i < all.length; i++) {
+      var e = all[i];
+      if (fProto !== 'ALL') {
+         if (fProto === 'WSPR') {
+            if (e.proto !== 'WSPR' && e.proto !== 'IWBP') continue;
+         } else if (e.proto !== fProto) {
+            continue;
+         }
+      }
+      if (fKind !== 'ALL') {
+         if (fKind === 'system') {
+            if (e.kind !== 'system' && e.kind !== 'error') continue;
+         } else if (e.kind !== fKind) {
+            continue;
+         }
+      }
+      if (fBand !== 'ALL' && e.band !== fBand) continue;
+      if (fUp && !e.uploaded) continue;
+      if (fSearch) {
+         var hay = ((e.call || '') + ' ' + (e.call_to || '') + ' ' + (e.grid || '') + ' ' + (e.msg || '') + ' ' + (e.band || '') + ' ' + (e.proto || '')).toLowerCase();
+         if (hay.indexOf(fSearch) === -1) continue;
+      }
+      rows.push(e);
+      if (rows.length >= 400) break;
+   }
+
+   w3_innerHTML('id-botlog-count', 'Showing ' + rows.length + ' of ' + all.length + ' entries');
+
+   var tbody = w3_el('id-botlog-tbody');
+   if (!tbody) return;
+
+   if (rows.length === 0) {
+      tbody.innerHTML = '<tr class="ui-botlog-empty-row"><td colspan="11">No log entries match current filters.</td></tr>';
+      return;
+   }
+
+   var html = '';
+   for (var r = 0; r < rows.length; r++) {
+      var item = rows[r];
+      var utcFull = String(item.utc || '');
+      var utcTime = utcFull.length >= 19 ? utcFull.slice(11, 19) : utcFull;
+      var utcDate = utcFull.length >= 10 ? utcFull.slice(0, 10) : '';
+
+      if (item.kind !== 'spot') {
+         var rowCls = item.kind === 'error' ? 'is-error' : (item.kind === 'upload' ? 'is-upload' : 'is-system');
+         var kBadge = item.kind === 'error'
+            ? '<span class="ui-botlog-badge is-err">ERR</span>'
+            : (item.kind === 'upload'
+               ? '<span class="ui-botlog-badge is-up">UPLOAD</span>'
+               : '<span class="ui-botlog-badge is-sys">SYS</span>');
+         html +=
+            '<tr class="' + rowCls + '">' +
+               '<td class="ui-botlog-mono" title="' + bot_log_esc(utcFull) + '">' + bot_log_esc(utcTime) +
+                  (utcDate ? ' <span style="color:#64748b;font-size:10.5px">' + bot_log_esc(utcDate.slice(5)) + '</span>' : '') + '</td>' +
+               '<td>' + kBadge + ' <span class="ui-botlog-badge ' + bot_log_proto_cls(item.proto) + '">' + bot_log_esc(item.proto || 'BOT') + '</span></td>' +
+               '<td class="ui-botlog-mono">' + bot_log_esc(item.band || '—') + '</td>' +
+               '<td class="ui-botlog-mono">' + (item.dial_khz > 0 ? Number(item.dial_khz).toFixed(2) : '—') + '</td>' +
+               '<td colspan="6" class="ui-botlog-msg">' + bot_log_esc(item.msg || '') + '</td>' +
+               '<td class="ui-botlog-mono" style="color:#8fa3b8">' + (item.rx_chan >= 0 ? 'RX' + item.rx_chan : '—') + '</td>' +
+            '</tr>';
+         continue;
+      }
+
+      var snrNum = Number(item.snr || 0);
+      var snrStr = (snrNum >= 0 ? '+' : '') + snrNum.toFixed(1);
+      var dtNum = Number(item.dt || 0);
+      var dtStr = (dtNum >= 0 ? '+' : '') + dtNum.toFixed(2);
+      var dtStyle = Math.abs(dtNum) > 1.5 ? 'color:#fbbf24;font-weight:700' : 'color:#9cb0c5';
+
+      var callHtml = '—';
+      if (item.call) {
+         callHtml = '<a class="ui-botlog-call" href="https://www.qrz.com/db/' + encodeURIComponent(item.call) + '" target="_blank" rel="noopener">' + bot_log_esc(item.call) + '</a>';
+         if (item.call_to && item.call_to !== 'CQ') {
+            callHtml += ' <span style="color:#64748b;font-size:11px">→ ' + bot_log_esc(item.call_to) + '</span>';
+         }
+      }
+
+      var gridHtml = '—';
+      if (item.grid) {
+         gridHtml = '<a class="ui-botlog-grid" href="https://www.levinecentral.com/ham/grid_square.php?Grid=' + encodeURIComponent(item.grid) + '" target="_blank" rel="noopener">' + bot_log_esc(item.grid) + '</a>';
+      }
+
+      var dxHtml = item.km > 0 ? (Number(item.km).toLocaleString() + ' km') : '—';
+      var repBadge = item.uploaded
+         ? '<span class="ui-botlog-badge is-up">✓ ' + ((item.proto === 'WSPR' || item.proto === 'IWBP') ? 'WSPR' : 'PSKR') + '</span>'
+         : '<span style="color:#64748b">—</span>';
+
+      html +=
+         '<tr>' +
+            '<td class="ui-botlog-mono" title="' + bot_log_esc(utcFull) + '">' + bot_log_esc(utcTime) +
+               (utcDate ? ' <span style="color:#64748b;font-size:10.5px">' + bot_log_esc(utcDate.slice(5)) + '</span>' : '') + '</td>' +
+            '<td><span class="ui-botlog-badge ' + bot_log_proto_cls(item.proto) + '">' + bot_log_esc(item.proto) + '</span></td>' +
+            '<td class="ui-botlog-mono">' + bot_log_esc(item.band || '—') + '</td>' +
+            '<td class="ui-botlog-mono">' + Number(item.freq_khz || 0).toFixed(3) + '</td>' +
+            '<td><span class="ui-botlog-snr ' + bot_log_snr_cls(snrNum) + '">' + snrStr + '</span></td>' +
+            '<td class="ui-botlog-mono" style="' + dtStyle + '">' + dtStr + '</td>' +
+            '<td>' + callHtml + '</td>' +
+            '<td>' + gridHtml + '</td>' +
+            '<td class="ui-botlog-mono">' + dxHtml + '</td>' +
+            '<td class="ui-botlog-msg">' + bot_log_esc(item.msg || '') + '</td>' +
+            '<td>' + repBadge + '</td>' +
+         '</tr>';
+   }
+
+   tbody.innerHTML = html;
+}
+
 function admin_draw(sdr_mode)
 {
 	var ael = w3_el("id-admin");
@@ -4874,6 +5423,7 @@ function admin_draw(sdr_mode)
       w3_nav(admin_colors[ci++ % admin_colors.length], 'SDR', 'soft_sdr', 'admin_nav') +
       (sdr_mode? w3_nav(admin_colors[ci++ % admin_colors.length], 'Usage', 'usage', 'admin_nav') : '') +
       (sdr_mode? w3_nav(admin_colors[ci++ % admin_colors.length], 'SNR Log', 'snr_log', 'admin_nav') : '') +
+      (sdr_mode? w3_nav(admin_colors[ci++ % admin_colors.length], 'Bot Logs', 'bot_log', 'admin_nav') : '') +
       w3_nav(admin_colors[ci++ % admin_colors.length], 'Control', 'control', 'admin_nav');
 	if (sdr_mode)
 	   s +=
@@ -4930,7 +5480,7 @@ function admin_draw(sdr_mode)
 	modern_ui_mount('id-admin-theme-actions');
 	
 	if (sdr_mode)
-	   s = status_html() + soft_sdr_html() + usage_html() + snr_log_html();
+	   s = status_html() + soft_sdr_html() + usage_html() + snr_log_html() + bot_log_html();
 	else
 	   s = status_html() + soft_sdr_html();
 
@@ -4954,7 +5504,7 @@ function admin_draw(sdr_mode)
 	ael.innerHTML += s;
 	ael.classList.add('ui-admin-shell');
 	[
-	   'status', 'soft_sdr', 'usage', 'snr_log', 'control', 'config', 'webpage', 'dx',
+	   'status', 'soft_sdr', 'usage', 'snr_log', 'bot_log', 'control', 'config', 'webpage', 'dx',
 	   'update', 'network', 'log', 'extensions', 'security'
 	].forEach(function(id) {
 	   var section = w3_el(id);
@@ -5319,6 +5869,10 @@ function admin_recv(data)
 
 			case "snr_log_saved":
 			   snr_log_saved_cb(kiwi_JSON_parse('snr_log_saved', decodeURIComponent(param[1])) || {});
+			   break;
+
+			case "bot_log_ack":
+			   bot_log_ack_cb(kiwi_JSON_parse('bot_log_ack', decodeURIComponent(param[1])) || {});
 			   break;
 				
 			default:

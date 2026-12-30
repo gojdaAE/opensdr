@@ -12,6 +12,7 @@
 #include "wspr.h"
 #include "FT8.h"
 #include "PSKReporter.h"
+#include "autorun_log.h"
 #include "ft8/constants.h"
 
 #include <stdio.h>
@@ -47,6 +48,7 @@ typedef struct {
 	// autorun
 	bool autorun;
 	int instance;
+	int arun_band;
 	conn_t *arun_csnd, *arun_cext;
 	double arun_dial_freq_kHz;
 
@@ -64,6 +66,7 @@ ft8_conf_t ft8_conf;
 static int ft8_arun_band[MAX_ARUN_INST];
 static int ft8_arun_preempt[MAX_ARUN_INST];
 static internal_conn_t iconn[MAX_ARUN_INST];
+static const char* ft8_band_name(int band);
 
 static void ft8_file_data(int rx_chan, int chan, int nsamps, TYPEMONO16 *samps, int freqHz)
 {
@@ -144,6 +147,12 @@ void ft8_close(int rx_chan)
     ext_unregister_receive_real_samps_task(rx_chan);
 
 	if (e->autorun) {
+        const char* pstr = (e->proto >= FT8_PROTOCOL_FST4W_15) ? "FST4W" : ((e->proto == FT8_PROTOCOL_FT4) ? "FT4" : "FT8");
+        const char* bstr = ft8_band_name(e->arun_band);
+        char emsg[128];
+        snprintf(emsg, sizeof(emsg), "Stopped %s-%s on RX%d (%.2f kHz)", pstr, bstr, rx_chan, e->arun_dial_freq_kHz);
+        autorun_log_event("system", pstr, rx_chan, bstr, e->arun_dial_freq_kHz, emsg);
+        autorun_log_bot_status_update(rx_chan, false, NULL, NULL, NULL, 0.0, false, 0, 0);
         internal_conn_shutdown(&iconn[e->instance]);
 	}
 
@@ -370,6 +379,25 @@ static ft8_protocol_e ft8_arun_proto[] = {
     FT8_PROTOCOL_FT4, FT8_PROTOCOL_FT4, FT8_PROTOCOL_FT4, FT8_PROTOCOL_FT4
 };
 
+static const char* ft8_band_name(int band)
+{
+    return (band >= 0 && band < (int)ARRAY_LEN(ft8_name)) ? ft8_name[band] : "";
+}
+
+bool ft8_is_autorun(int rx_chan, const char** band_out, double* dial_khz_out)
+{
+    if (rx_chan < 0 || rx_chan >= MAX_RX_CHANS) return false;
+    ft8_t *e = &ft8[rx_chan];
+    if (!e->autorun) return false;
+    if (band_out) {
+        *band_out = ft8_band_name(e->arun_band);
+    }
+    if (dial_khz_out) {
+        *dial_khz_out = e->arun_dial_freq_kHz;
+    }
+    return true;
+}
+
 void ft8_update_spot_count(int rx_chan, u4_t spot_count)
 {
     ft8_t *e = &ft8[rx_chan];
@@ -391,9 +419,14 @@ static void ft8_autorun(int instance, bool initial)
     if (fst4w)
         tune_freq_kHz -= FST4W_BFO_HZ / 1e3;
     double max_freq = freq_offset_kHz + ui_srate / 1e3;
+    const char *proto_str = fst4w ? "FST4W" : (proto == FT8_PROTOCOL_FT4 ? "FT4" : "FT8");
     if (dial_freq_kHz < freq_offset_kHz || dial_freq_kHz > max_freq) {
         lprintf("FT8 autorun: ERROR band=%d dial_freq_kHz %.2f is outside rx range %.2f - %.2f\n",
             band, dial_freq_kHz, freq_offset_kHz, max_freq);
+        char emsg[160];
+        snprintf(emsg, sizeof(emsg), "Cannot start %s-%s (%.2f kHz): outside RX range %.1f..%.1f kHz",
+            proto_str, ft8_name[band], dial_freq_kHz, freq_offset_kHz, max_freq);
+        autorun_log_event("error", proto_str, -1, ft8_name[band], dial_freq_kHz, emsg);
         return;
     }
     double if_freq_kHz = tune_freq_kHz - freq_offset_kHz;
@@ -425,12 +458,20 @@ static void ft8_autorun(int instance, bool initial)
     ft8_t *e = &ft8[rx_chan];
     ft8_reset(e);
     e->instance = instance;
+    e->arun_band = band;
     e->rx_chan = rx_chan;
     e->arun_csnd = csnd;
     e->arun_dial_freq_kHz = dial_freq_kHz;
 
 	clprintf(csnd, "FT8 autorun: START instance=%d rx_chan=%d band=%d %s %.2f preempt=%d\n",
 	    instance, rx_chan, band, ident_user, dial_freq_kHz, preempt);
+    autorun_log_bot_status_update(rx_chan, true, proto_str, ident_user, ft8_name[band], dial_freq_kHz, preempt, 0, 0);
+    {
+        char emsg[160];
+        snprintf(emsg, sizeof(emsg), "Started %s on RX%d (%.2f kHz%s)",
+            ident_user, rx_chan, dial_freq_kHz, preempt ? ", preemptible" : ", dedicated");
+        autorun_log_event("system", proto_str, rx_chan, ft8_name[band], dial_freq_kHz, emsg);
+    }
     free(ident_user); free(geoloc);
 	
     conn_t *cext = iconn[instance].cext;
@@ -479,6 +520,7 @@ void ft8_autorun_restart()
     ft8_t *ft8_p[MAX_RX_CHANS];
 
     printf("FT8 autorun: RESTART\n");
+    autorun_log_event("system", "FT8", -1, "", 0.0, "Restarting FT8/FT4/FST4W autorun bots");
     r->arun_suspend_restart_victims = true;
         // shutdown all
         for (rx_chan = 0; rx_chan < rx_chans; rx_chan++) {
@@ -486,6 +528,7 @@ void ft8_autorun_restart()
             if (r->arun_which[rx_chan] == ARUN_FT8) {
                 ft8_t *e = &ft8[rx_chan];
                 ft8_p[rx_chan] = e;
+                autorun_log_bot_status_update(rx_chan, false, NULL, NULL, NULL, 0.0, false, 0, 0);
                 internal_conn_shutdown(&iconn[e->instance]);
                 //printf("FT8 autorun: rx_chan=%d ARUN_FT8 => ARUN_NONE\n", rx_chan);
                 r->arun_which[rx_chan] = ARUN_NONE;

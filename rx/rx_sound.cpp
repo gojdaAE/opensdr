@@ -821,8 +821,7 @@ void c2s_sound(void* param) {
                 break;
             }
 
-            case MODE_NBFM:
-            case MODE_NNFM: {
+            case MODE_NBFM: {
                 TYPEREAL* demod_samps_r = rx->demod_samples_r;
                 TYPECPX* agc_samps_c = rx->agc_samples_c;
                 m_Agc[rx_chan].ProcessData(ns_out, fir_samps_c, agc_samps_c);

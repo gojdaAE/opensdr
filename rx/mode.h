@@ -24,13 +24,13 @@ Boston, MA  02110-1301, USA.
 // CAUTION: must match order in kiwi.js
 // CAUTION: add new entries at the end
 const char* const mode_lc[] = {
-    "am", "amn", "usb", "lsb", "cw", "cwn", "nbfm", "iq", "drm",
-    "usn", "lsn", "sam", "sau", "sal", "sas", "qam", "nnfm"
+    "am", "amn", "usb", "lsb", "cw", "cwn", "nfm", "iq", "drm",
+    "usn", "lsn", "sam", "sau", "sal", "sas", "qam"
 };
 
 const char* const mode_uc[] = {
-    "AM", "AMN", "USB", "LSB", "CW", "CWN", "NBFM", "IQ", "DRM",
-    "USN", "LSN", "SAM", "SAU", "SAL", "SAS", "QAM", "NNFM"
+    "AM", "AMN", "USB", "LSB", "CW", "CWN", "NFM", "IQ", "DRM",
+    "USN", "LSN", "SAM", "SAU", "SAL", "SAS", "QAM"
 };
 
 #define IS_AM     0x0001
@@ -52,17 +52,17 @@ const int mode_flags[] = {
     IS_NBFM,
     IS_IQ | IS_STEREO, IS_DRM | IS_STEREO,
     IS_SSB | IS_USB | IS_NAR, IS_SSB | IS_LSB | IS_NAR,
-    IS_SAM, IS_SAM, IS_SAM, IS_SAM | IS_STEREO, IS_SAM | IS_STEREO, IS_NBFM | IS_NAR
+    IS_SAM, IS_SAM, IS_SAM, IS_SAM | IS_STEREO, IS_SAM | IS_STEREO
 };
 
 const int mode_hbw[] = {
     9800 / 2, 5000 / 2, 2400 / 2, 2400 / 2, 400 / 2, 60 / 2, 12000 / 2, 10000 / 2, 10000 / 2,
-    2100 / 2, 2100 / 2, 9800 / 2, 9800 / 2, 9800 / 2, 9800 / 2, 9800 / 2, 6000 / 2
+    2100 / 2, 2100 / 2, 9800 / 2, 9800 / 2, 9800 / 2, 9800 / 2, 9800 / 2
 };
 
 const int mode_offset[] = {
     0, 0, 1500, -1500, 0, 0, 0, 0, 0,
-    1350, -1350, 0, 0, 0, 0, 0, 0
+    1350, -1350, 0, 0, 0, 0, 0
 };
 
 typedef enum {
@@ -81,6 +81,5 @@ typedef enum {
     MODE_SAU,
     MODE_SAL,
     MODE_SAS,
-    MODE_QAM,
-    MODE_NNFM
+    MODE_QAM
 } mode_e;

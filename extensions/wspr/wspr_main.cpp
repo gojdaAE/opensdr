@@ -37,6 +37,8 @@
 #include "wspr.h"
 #include "services.h"
 #include "mqttpub.h"
+#include "autorun_log.h"
+#include "PSKReporter.h"
 
 #include <stdio.h>
 #include <unistd.h>
@@ -505,7 +507,7 @@ void WSPR_Deco(void *param)
                 #ifdef TEST_UPLOADS
                     wspr_printf("WSPR UPLOAD RX%d %d/%d %s\n", w->rx_chan, i+1, w->uniques, cmd);
                 #else
-                    int status;
+                    int status = -1;
                     kstr_t *reply = curl_get(cmd, 15, &status);
 
                     if (status == 0 && reply && wspr_c.spot_log) {
@@ -519,6 +521,18 @@ void WSPR_Deco(void *param)
                             rcprintf(w->rx_chan, "%s UPLOAD: wsprnet.org said: \"%s\"\n", w->iwbp? "IWBP" : "WSPR", w->spot_log);
                     }
                     kstr_free(reply);
+
+                    {
+                        const char *bname = (rx_util.arun_band[w->rx_chan] >= 0 && rx_util.arun_band[w->rx_chan] < (int)ARRAY_LEN(wspr_name))
+                            ? wspr_name[rx_util.arun_band[w->rx_chan]] : "";
+                        int km = (dp->grid[0] != '\0') ? PSKReporter_distance(dp->grid) : 0;
+                        bool up_ok = (status == 0);
+                        autorun_log_spot(w->iwbp ? "IWBP" : "WSPR", w->rx_chan, bname,
+                            rqrg * 1000.0, dp->freq_print * 1000.0,
+                            dp->call, "", dp->grid, (float)dp->snr, (float)dp->dt_print,
+                            km, atoi(dp->pwr), up_ok, dp->c_l_p);
+                        autorun_log_bot_inc(w->rx_chan, up_ok);
+                    }
 
                 #endif
                 kiwi_asfree(cmd);
@@ -817,6 +831,12 @@ void wspr_close(int rx_chan)
     ext_unregister_receive_iq_samps(w->rx_chan);
 
 	if (w->autorun) {
+        const char *bname = (r->arun_band[rx_chan] >= 0 && r->arun_band[rx_chan] < (int)ARRAY_LEN(wspr_name))
+            ? wspr_name[r->arun_band[rx_chan]] : "";
+        char emsg[128];
+        snprintf(emsg, sizeof(emsg), "Stopped %s-%s on RX%d", w->iwbp ? "IWBP" : "WSPR", bname, rx_chan);
+        autorun_log_event("system", w->iwbp ? "IWBP" : "WSPR", rx_chan, bname, w->arun_cf_MHz * 1000.0, emsg);
+        autorun_log_bot_status_update(rx_chan, false, NULL, NULL, NULL, 0.0, false, 0, 0);
         internal_conn_shutdown(&iconn[w->instance]);
 	}
 
@@ -1010,6 +1030,10 @@ void wspr_autorun(int instance, bool initial)
 	if (dial_freq_kHz < freq_offset_kHz || dial_freq_kHz > max_freq) {
 	    lprintf("WSPR autorun: ERROR band=%d dial_freq_kHz %.2f is outside rx range %.2f - %.2f\n",
 	        band, dial_freq_kHz, freq_offset_kHz, max_freq);
+        char emsg[160];
+        snprintf(emsg, sizeof(emsg), "Cannot start %s-%s (%.2f kHz): outside RX range %.1f..%.1f kHz",
+            iwbp ? "IWBP" : "WSPR", wspr_name[band], dial_freq_kHz, freq_offset_kHz, max_freq);
+        autorun_log_event("error", iwbp ? "IWBP" : "WSPR", -1, wspr_name[band], dial_freq_kHz, emsg);
 	    return;
 	}
 
@@ -1050,6 +1074,15 @@ void wspr_autorun(int instance, bool initial)
 	clprintf(csnd, "WSPR autorun: START instance=%d rx_chan=%d band=%d%s off=%.2f if=%.2f tf=%.2f df=%.2f cf=%.2f cfo=%.0f\n",
 	    instance, rx_chan, band, iwbp? "(IWBP)" : "",
 	    freq_offset_kHz, if_freq_kHz, tune_freq_kHz, dial_freq_kHz, center_freq_kHz, cfo);
+    {
+        char bbot[64];
+        snprintf(bbot, sizeof(bbot), "%s-%s", iwbp ? "IWBP" : "WSPR", wspr_name[band]);
+        autorun_log_bot_status_update(rx_chan, true, iwbp ? "IWBP" : "WSPR", bbot, wspr_name[band], center_freq_kHz, preempt, 0, 0);
+        char emsg[160];
+        snprintf(emsg, sizeof(emsg), "Started %s on RX%d (%.2f kHz%s)",
+            bbot, rx_chan, center_freq_kHz, preempt ? ", preemptible" : ", dedicated");
+        autorun_log_event("system", iwbp ? "IWBP" : "WSPR", rx_chan, wspr_name[band], center_freq_kHz, emsg);
+    }
 	
     conn_t *cext = iconn[instance].cext;
     w->arun_cext = cext;
@@ -1108,6 +1141,7 @@ void wspr_autorun_restart()
     wspr_t *wspr_p[MAX_ARUN_INST];
 
     printf("WSPR autorun: RESTART\n");
+    autorun_log_event("system", "WSPR", -1, "", 0.0, "Restarting WSPR autorun bots");
     r->arun_suspend_restart_victims = true;
         // shutdown all
         for (int rx_chan = 0; rx_chan < rx_chans; rx_chan++) {
@@ -1116,6 +1150,7 @@ void wspr_autorun_restart()
                 wspr_t *w = &WSPR_SHMEM->wspr[rx_chan];
                 wspr_p[rx_chan] = w;
                 w->abort_decode = true;     // stop the decode process
+                autorun_log_bot_status_update(rx_chan, false, NULL, NULL, NULL, 0.0, false, 0, 0);
                 internal_conn_shutdown(&iconn[w->instance]);
                 r->arun_which[rx_chan] = ARUN_NONE;
             }

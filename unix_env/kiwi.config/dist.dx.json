@@ -884,6 +884,6 @@
 [131725.00, "AM", "ACARS 131.725", "VHF ACARS data link", {"p":"ACARS,131.725"}],
 [131825.00, "AM", "ACARS 131.825", "VHF ACARS data link", {"p":"ACARS,131.825"}],
 [131850.00, "AM", "ACARS 131.850", "VHF ACARS data link", {"p":"ACARS,131.850"}],
-[161975.00, "NNFM", "AIS 1", "Marine automatic identification system", {"p":"AIS,161.975"}],
-[162025.00, "NNFM", "AIS 2", "Marine automatic identification system", {"p":"AIS,162.025"}]
+[161975.00, "NFM", "AIS 1", "Marine automatic identification system", {"p":"AIS,161.975"}],
+[162025.00, "NFM", "AIS 2", "Marine automatic identification system", {"p":"AIS,162.025"}]
 ]}

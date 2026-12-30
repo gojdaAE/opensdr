@@ -83,6 +83,7 @@ rx_stream_t rx_streams[] = {
     { AJAX_ADC, "adc" },
     { AJAX_S_METER, "s-meter" },
     { AJAX_SNR_LOG, "snr_log" },
+    { AJAX_BOT_LOG, "bot_log" },
     { 0 }
 };
 

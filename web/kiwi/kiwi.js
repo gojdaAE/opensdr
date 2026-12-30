@@ -56,13 +56,13 @@ var kiwi = {
    
    // CAUTION: must match order in mode.h
    // CAUTION: add new entries at the end
-   modes_lc: [ 'am', 'amn', 'usb', 'lsb', 'cw', 'cwn', 'nbfm', 'iq', 'drm',
-              'usn', 'lsn', 'sam', 'sau', 'sal', 'sas', 'qam', 'nnfm' ],
+   modes_lc: [ 'am', 'amn', 'usb', 'lsb', 'cw', 'cwn', 'nfm', 'iq', 'drm',
+              'usn', 'lsn', 'sam', 'sau', 'sal', 'sas', 'qam' ],
    modes_uc: [],
    modes_idx: {},
    
    // order that modes appear in menus as opposed to new-entry-appending behavior of kiwi.modes_lc
-   mode_menu: [ 'AM', 'AMN', 'USB', 'USN', 'LSB', 'LSN', 'CW', 'CWN', 'NBFM', 'NNFM',
+   mode_menu: [ 'AM', 'AMN', 'USB', 'USN', 'LSB', 'LSN', 'CW', 'CWN', 'NFM',
                 'IQ', 'DRM', 'SAM', 'SAU', 'SAL', 'SAS', 'QAM' ],
 
    

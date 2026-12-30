@@ -353,7 +353,7 @@ function ext_mode(mode)
       mode = mode.toLowerCase();
       var str = mode.substr(0,2);
       if (str == 'qa') str = 'sa';  // QAM -> SAM case
-      if (str == 'nn') str = 'nb';  // NNFM -> NBFM case
+      if (str == 'nf' || str == 'nb' || str == 'nn') str = 'nf';  // NFM (and legacy NBFM/NNFM)
    } else {
       str = '';
       fail = true;
@@ -365,7 +365,8 @@ function ext_mode(mode)
    o.USB    = fail? false : (str == 'us');
    o.CW     = fail? false : (str == 'cw');
    o.IQ     = fail? false : (str == 'iq');
-   o.NBFM   = fail? false : (str == 'nb');
+   o.NBFM   = fail? false : (str == 'nf');
+   o.NFM    = o.NBFM;
    o.SAx    = fail? false : (str == 'sa');
    o.DRM    = fail? false : (str == 'dr');
    o.AM     = fail? false : (str == 'am');
@@ -399,6 +400,7 @@ function ext_get_prev_mode()
 function ext_set_mode(mode, freq, opt)
 {
    if (isUndefined(mode)) return;
+   if (mode == 'nbfm' || mode == 'nnfm') mode = 'nfm';
 
    var new_drm = (mode == 'drm');
    if (new_drm)

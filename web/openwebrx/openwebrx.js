@@ -1065,8 +1065,7 @@ var passbands_fallback = {
 	usn:		{ lo:   300,	hi:  2400 },	         // cf = 1350 Hz, bw = 2100 Hz
 	cw:		{ lo:   300,	hi:   700,  pbw: 400 },	// cf = 500 Hz, bw = 400 Hz
 	cwn:		{ lo:   470,	hi:   530,  pbw:  60 },	// cf = 500 Hz, bw = 60 Hz
-	nbfm:		{ lo: -6000,	hi:  6000 },	         // FIXME: set based on current srate?
-	nnfm:		{ lo: -3000,	hi:  3000 },
+	nfm:		{ lo: -6000,	hi:  6000 },	         // FIXME: set based on current srate?
 	iq:		{ lo: -5000,	hi:  5000 },
 };
 
@@ -1074,7 +1073,11 @@ var passbands_fallback = {
 // admin page hasn't been loaded, then use fallback values.
 function kiwi_passbands(mode)
 {
+   if (mode == 'nbfm' || mode == 'nnfm') mode = 'nfm';
    var pb = cfg.passbands[mode];
+   if (!isDefined(pb) && mode == 'nfm' && isDefined(cfg.passbands['nbfm'])) {
+      pb = cfg.passbands['nbfm'];
+   }
    if (isDefined(pb)) {
       return pb;
    } else {
@@ -1212,6 +1215,7 @@ function demodulator_default_analog(offset_frequency, subtype, locut, hicut)
 	   case 'sas':
 	   case 'qam':
 	   case 'drm':
+	   case 'nfm':
 	   case 'nbfm':
 	   case 'nnfm':
 	   case 'iq':
@@ -1632,6 +1636,7 @@ function demodulator_add(what)
 function demodulator_analog_replace(subtype, freq)
 { //this function should only exist until the multi-demodulator capability is added
    //console.log('demodulator_analog_replace subtype='+ subtype);
+   if (subtype == 'nbfm' || subtype == 'nnfm') subtype = 'nfm';
    if (kiwi_passbands(subtype) == null) subtype = 'am';
 
 	var offset = 0, prev_pbo = 0;
@@ -1648,6 +1653,7 @@ function demodulator_analog_replace(subtype, freq)
       offset = (i_freqHz <= 0 || i_freqHz > bwl)? (bwl/2 - center_freq) : (i_freqHz - center_freq);
 		//console.log('### init_freq='+ init_frequency +' freq_offset_kHz='+ kiwi.freq_offset_kHz +' i_freqHz='+ i_freqHz +' offset='+ offset +' init_mode='+ init_mode);
 		subtype = isArg(init_mode)? init_mode : 'am';
+		if (subtype == 'nbfm' || subtype == 'nnfm') subtype = 'nfm';
 	}
 	
 	// initial offset, but doesn't consider demod.isCW since it isn't valid yet
@@ -6706,8 +6712,7 @@ var up_down = {
 	lsn:  [ 0, -0.1, -0.1, 0.1, 0.1, 0 ],
 	cw:   [ 0, -0.1, -0.01, 0.01, 0.1, 0 ],
 	cwn:  [ 0, -0.1, -0.01, 0.01, 0.1, 0 ],
-	nbfm: [ -5, -1, -0.1, 0.1, 1, 5 ],
-	nnfm: [ -5, -1, -0.1, 0.1, 1, 5 ],
+	nfm: [ -5, -1, -0.1, 0.1, 1, 5 ],
 	iq:   [ 0, -1, -0.1, 0.1, 1, 0 ],
 };
 
@@ -7439,17 +7444,17 @@ function bands_addl_info(isAdmin)
    if (!_dxcfg._opensdr_vhf_uhf_added && isArray(_dxcfg.bands)) {
       _dxcfg._opensdr_vhf_uhf_added = true;
       var vhf_uhf_bands = [
-         { min: 87500,  max: 108000, name: 'FM BC',    svc: 'B', itu: 0, sel: '100000nbfmz5', chan: 0 },
+         { min: 87500,  max: 108000, name: 'FM BC',    svc: 'B', itu: 0, sel: '100000nfmz5', chan: 0 },
          { min: 118000, max: 137000, name: 'Airband',  svc: 'N', itu: 0, sel: '125000amz5',   chan: 0 },
-         { min: 137000, max: 138000, name: 'NOAA/WX',  svc: 'U', itu: 0, sel: '137500nbfmz9', chan: 0 },
-         { min: 144000, max: 148000, name: '2m',       svc: 'A', itu: 0, sel: '145500nbfmz7', chan: 0 },
-         { min: 156000, max: 162050, name: 'Marine',   svc: 'M', itu: 0, sel: '156800nbfmz7', chan: 0 },
-         { min: 240000, max: 270000, name: 'Satcom',   svc: 'U', itu: 0, sel: '255550nbfmz6', chan: 0 },
-         { min: 430000, max: 440000, name: '70cm',     svc: 'A', itu: 0, sel: '433500nbfmz6', chan: 0 },
-         { min: 433075, max: 434775, name: 'LPD 433',  svc: 'I', itu: 0, sel: '433920nbfmz8', chan: 0 },
-         { min: 446000, max: 446200, name: 'PMR 446',  svc: 'I', itu: 0, sel: '446006nbfmz10', chan: 0 },
-         { min: 462550, max: 467725, name: 'FRS/GMRS', svc: 'I', itu: 0, sel: '462562nbfmz7', chan: 0 },
-         { min: 868000, max: 869650, name: 'ISM 868',  svc: 'I', itu: 0, sel: '868300nbfmz8', chan: 0 }
+         { min: 137000, max: 138000, name: 'NOAA/WX',  svc: 'U', itu: 0, sel: '137500nfmz9', chan: 0 },
+         { min: 144000, max: 148000, name: '2m',       svc: 'A', itu: 0, sel: '145500nfmz7', chan: 0 },
+         { min: 156000, max: 162050, name: 'Marine',   svc: 'M', itu: 0, sel: '156800nfmz7', chan: 0 },
+         { min: 240000, max: 270000, name: 'Satcom',   svc: 'U', itu: 0, sel: '255550nfmz6', chan: 0 },
+         { min: 430000, max: 440000, name: '70cm',     svc: 'A', itu: 0, sel: '433500nfmz6', chan: 0 },
+         { min: 433075, max: 434775, name: 'LPD 433',  svc: 'I', itu: 0, sel: '433920nfmz8', chan: 0 },
+         { min: 446000, max: 446200, name: 'PMR 446',  svc: 'I', itu: 0, sel: '446006nfmz10', chan: 0 },
+         { min: 462550, max: 467725, name: 'FRS/GMRS', svc: 'I', itu: 0, sel: '462562nfmz7', chan: 0 },
+         { min: 868000, max: 869650, name: 'ISM 868',  svc: 'I', itu: 0, sel: '868300nfmz8', chan: 0 }
       ];
       vhf_uhf_bands.forEach(function(vb) {
          var exists = _dxcfg.bands.some(function(b) { return b && b.min === vb.min && b.max === vb.max; });
@@ -8280,7 +8285,9 @@ function dx_init()
 
 function dx_decode_mode(flags)
 {
-   return (  (((flags) & dx.DX_MODE_16)? 16:0) | ((flags) & dx.DX_MODE) );
+   var m = (  (((flags) & dx.DX_MODE_16)? 16:0) | ((flags) & dx.DX_MODE) );
+   if (m == 16) m = 6; // legacy NNFM -> NFM
+   return m;
 }
 
 function dx_encode_mode(mode)
@@ -10324,7 +10331,7 @@ function keyboard_shortcut_init()
          w3_inline_percent('w3-padding-tiny', 'm n N', 25, 'toggle frequency memory menu, VFO A/B, VFO A=B'),
          w3_inline_percent('w3-padding-tiny', 'b B', 25, 'scroll band menu'),
          w3_inline_percent('w3-padding-tiny', 'e E', 25, 'scroll extension menu'),
-         w3_inline_percent('w3-padding-tiny', 'a A d l u c f q', 25, 'toggle modes: AM SAM DRM LSB USB CW NBFM IQ,<br>add alt to toggle backwards (e.g. SAM modes)'),
+         w3_inline_percent('w3-padding-tiny', 'a A d l u c f q', 25, 'toggle modes: AM SAM DRM LSB USB CW NFM IQ,<br>add alt to toggle backwards (e.g. SAM modes)'),
          w3_inline_percent('w3-padding-tiny', 'p P alt-p', 25, 'passband narrow/widen, restore default'),
          w3_inline_percent('w3-padding-tiny', 'UD-arrow-keys', 25, 'passband adjust both, right(shift), left(alt) edges'),
          w3_inline_percent('w3-padding-tiny', 'r', 25, 'toggle audio recording'),
@@ -10417,7 +10424,7 @@ function keyboard_shortcut(key, key_mod, ctlAlt, evt)
    case 'l': mode_button(null, w3_el('id-button-lsb'), dir); break;
    case 'u': mode_button(null, w3_el('id-button-usb'), dir); break;
    case 'c': mode_button(null, w3_el('id-button-cw'), dir); break;
-   case 'f': mode_button(null, w3_el('id-button-nbfm'), dir); break;
+   case 'f': mode_button(null, w3_el('id-button-nfm'), dir); break;
    case 'q': ext_set_mode('iq'); break;
    
    // step
@@ -12796,7 +12803,7 @@ var mode_buttons = [
    { s:[ 'LSB', 'LSN' ],                        dis:0 },
    { s:[ 'USB', 'USN' ],                        dis:0 },
    { s:[ 'CW', 'CWN' ],                         dis:0 },
-   { s:[ 'NBFM', 'NNFM' ],                      dis:0 },
+   { s:[ 'NFM' ],                               dis:0 },
    { s:[ 'IQ' ],                                dis:0 },
 ];
 

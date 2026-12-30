@@ -361,7 +361,7 @@ function sstv_freq_cb(path, idx, first)
    if (isNaN(f)) return;
    var tune_f = (kiwi.freq_offset_kHz > 0 && f >= kiwi.freq_offset_kHz)? (f - kiwi.freq_offset_kHz) : f;
    if (entry.indexOf('_FM') != -1) {
-      ext_tune(tune_f, 'nbfm', ext_zoom.ABS, 9, -6000, 6000);
+      ext_tune(tune_f, 'nfm', ext_zoom.ABS, 9, -6000, 6000);
       return;
    }
    var lsb = (f < 10000);
