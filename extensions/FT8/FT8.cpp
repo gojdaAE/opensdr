@@ -418,15 +418,17 @@ static void ft8_autorun(int instance, bool initial)
     double tune_freq_kHz = dial_freq_kHz;
     if (fst4w)
         tune_freq_kHz -= FST4W_BFO_HZ / 1e3;
-    double max_freq = freq_offset_kHz + ui_srate / 1e3;
+    double max_freq = freq_offset_kHz + ((ui_real_srate_kHz > 0.0) ? ui_real_srate_kHz : (ui_srate / 1e3));
     const char *proto_str = fst4w ? "FST4W" : (proto == FT8_PROTOCOL_FT4 ? "FT4" : "FT8");
     if (dial_freq_kHz < freq_offset_kHz || dial_freq_kHz > max_freq) {
-        lprintf("FT8 autorun: ERROR band=%d dial_freq_kHz %.2f is outside rx range %.2f - %.2f\n",
-            band, dial_freq_kHz, freq_offset_kHz, max_freq);
-        char emsg[160];
-        snprintf(emsg, sizeof(emsg), "Cannot start %s-%s (%.2f kHz): outside RX range %.1f..%.1f kHz",
-            proto_str, ft8_name[band], dial_freq_kHz, freq_offset_kHz, max_freq);
-        autorun_log_event("error", proto_str, -1, ft8_name[band], dial_freq_kHz, emsg);
+        if (initial) {
+            lprintf("FT8 autorun: ERROR band=%d dial_freq_kHz %.2f is outside rx range %.2f - %.2f\n",
+                band, dial_freq_kHz, freq_offset_kHz, max_freq);
+            char emsg[160];
+            snprintf(emsg, sizeof(emsg), "Cannot start %s-%s (%.2f kHz): outside RX range %.1f..%.1f kHz",
+                proto_str, ft8_name[band], dial_freq_kHz, freq_offset_kHz, max_freq);
+            autorun_log_event("error", proto_str, -1, ft8_name[band], dial_freq_kHz, emsg);
+        }
         return;
     }
     double if_freq_kHz = tune_freq_kHz - freq_offset_kHz;
@@ -541,7 +543,7 @@ void ft8_autorun_restart()
         for (rx_chan = 0; rx_chan < rx_chans; rx_chan++) {
             if (ft8_p[rx_chan] != NULL) ft8_reset(ft8_p[rx_chan]);
         }
-        memset(iconn, 0, sizeof(internal_conn_t));
+        memset(iconn, 0, sizeof(iconn));
         
         // bring ft8_arun_band[] and ft8_arun_preempt[] up-to-date
         ft8_update_vars_from_config(true);

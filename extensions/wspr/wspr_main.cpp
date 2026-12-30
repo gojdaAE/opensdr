@@ -1026,14 +1026,16 @@ void wspr_autorun(int instance, bool initial)
     double if_freq_kHz = (tune_freq_kHz - AUTORUN_BFO/1e3) - freq_offset_kHz;
 	double cfo = roundf((center_freq_kHz - floorf(center_freq_kHz)) * 1e3);
 	
-	double max_freq = freq_offset_kHz + ui_srate/1e3;
+	double max_freq = freq_offset_kHz + ((ui_real_srate_kHz > 0.0) ? ui_real_srate_kHz : (ui_srate/1e3));
 	if (dial_freq_kHz < freq_offset_kHz || dial_freq_kHz > max_freq) {
-	    lprintf("WSPR autorun: ERROR band=%d dial_freq_kHz %.2f is outside rx range %.2f - %.2f\n",
-	        band, dial_freq_kHz, freq_offset_kHz, max_freq);
-        char emsg[160];
-        snprintf(emsg, sizeof(emsg), "Cannot start %s-%s (%.2f kHz): outside RX range %.1f..%.1f kHz",
-            iwbp ? "IWBP" : "WSPR", wspr_name[band], dial_freq_kHz, freq_offset_kHz, max_freq);
-        autorun_log_event("error", iwbp ? "IWBP" : "WSPR", -1, wspr_name[band], dial_freq_kHz, emsg);
+        if (initial) {
+            lprintf("WSPR autorun: ERROR band=%d dial_freq_kHz %.2f is outside rx range %.2f - %.2f\n",
+                band, dial_freq_kHz, freq_offset_kHz, max_freq);
+            char emsg[160];
+            snprintf(emsg, sizeof(emsg), "Cannot start %s-%s (%.2f kHz): outside RX range %.1f..%.1f kHz",
+                iwbp ? "IWBP" : "WSPR", wspr_name[band], dial_freq_kHz, freq_offset_kHz, max_freq);
+            autorun_log_event("error", iwbp ? "IWBP" : "WSPR", -1, wspr_name[band], dial_freq_kHz, emsg);
+        }
 	    return;
 	}
 
@@ -1165,7 +1167,7 @@ void wspr_autorun_restart()
         for (int rx_chan = 0; rx_chan < rx_chans; rx_chan++) {
             if (wspr_p[rx_chan] != NULL) wspr_reset(wspr_p[rx_chan]);
         }
-        memset(iconn, 0, sizeof(internal_conn_t));
+        memset(iconn, 0, sizeof(iconn));
 
         // bring wspr_arun_band[] and wspr_arun_preempt[] up-to-date
         wspr_update_vars_from_config(true);

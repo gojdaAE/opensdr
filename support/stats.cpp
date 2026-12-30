@@ -35,6 +35,11 @@ Boston, MA  02110-1301, USA.
 #include "shmem.h"
 #include "mqttpub.h"
 #include "usage_stats.h"
+#include "FT8.h"
+#include "wspr.h"
+#ifdef NATIVE_HARNESS
+#include "peri.h"
+#endif
 
 #include <stdio.h>
 #include <unistd.h>
@@ -269,6 +274,21 @@ static void webserver_collect_print_stats(int print) {
         last_min = min;
     }
 
+#ifdef NATIVE_HARNESS
+    {
+        static uint32_t last_arun_cf_seq = 0;
+        static bool arun_cf_seq_init = false;
+        uint32_t cur_cf_seq = fpga_soft_sdr_cf_seq();
+        if (!arun_cf_seq_init) {
+            last_arun_cf_seq = cur_cf_seq;
+            arun_cf_seq_init = true;
+        } else if (cur_cf_seq != last_arun_cf_seq) {
+            last_arun_cf_seq = cur_cf_seq;
+            if (ft8_conf.num_autorun > 0) ft8_autorun_restart();
+            if (wspr_c.num_autorun > 0) wspr_autorun_restart();
+        }
+    }
+#endif
     rx_autorun_restart_victims(false);
 }
 
