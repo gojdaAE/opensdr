@@ -509,7 +509,7 @@ void update_vars_from_config(bool called_at_init) {
     cfg_string_free(rx_title);
     rx_title = NULL;
 
-    // change init.mode from mode menu idx to a mode string
+    // change init.mode from mode menu idx to a mode string (and migrate legacy nbfm/nnfm -> nfm)
     n = cfg_int("init.mode", &err, CFG_OPTIONAL);
     if (err) {
         s = cfg_string("init.mode", &err, CFG_OPTIONAL);
@@ -517,10 +517,16 @@ void update_vars_from_config(bool called_at_init) {
             cfg_set_string("init.mode", "lsb"); // init.mode never existed?
             update_cfg = true;
         }
+        else if (s && (strcasecmp(s, "nbfm") == 0 || strcasecmp(s, "nnfm") == 0)) {
+            cfg_set_string("init.mode", "nfm");
+            update_cfg = true;
+        }
         cfg_string_free(s);
     }
     else {
         cfg_rem_int("init.mode");
+        if (n == 16) n = MODE_NBFM; // legacy MODE_NNFM -> NFM
+        if (n < 0 || n >= (int)ARRAY_LEN(mode_lc)) n = MODE_LSB;
         cfg_set_string("init.mode", mode_lc[n]);
         update_cfg = true;
     }

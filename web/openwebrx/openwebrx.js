@@ -231,6 +231,7 @@ function kiwi_main_ready()
    
 	override_freq = parseFloat(readCookie('last_freq'));
 	override_mode = readCookie('last_mode');
+	if (override_mode === 'nbfm' || override_mode === 'nnfm') override_mode = 'nfm';
 	override_zoom = parseFloat(readCookie('last_zoom'));
 	override_9_10 = parseFloat(readCookie('last_9_10'));
 	override_max_dB = parseFloat(readCookie('last_max_dB'));
@@ -296,7 +297,10 @@ function kiwi_main_ready()
       if (p[2]) console.log('override_pbw/pbc='+ p[2]);
 		if (p[2] && p[2].charAt(0) == '/') override_pbw = p[2].substr(1);     // remove leading '/'
 		if (p[2] && p[2].charAt(0) == ':') override_pbc = p[2].substr(1);     // remove leading ':'
-		if (p[3]) override_mode = p[3].toLowerCase();
+		if (p[3]) {
+			override_mode = p[3].toLowerCase();
+			if (override_mode === 'nbfm' || override_mode === 'nnfm') override_mode = 'nfm';
+		}
 		if (p[4]) override_zoom = +p[4];
 		//console.log('### f=['+ q[s] +'] len='+ p.length +' f=['+ p[1] +'] p=['+ p[2] +'] m=['+ p[3] +'] z=['+ p[4] +']');
 	}

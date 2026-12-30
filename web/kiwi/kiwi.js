@@ -135,6 +135,8 @@ var kiwi = {
 };
 
 kiwi.modes_lc.forEach(function(e,i) { kiwi.modes_uc.push(e.toUpperCase()); kiwi.modes_idx[e] = i});
+kiwi.modes_idx['nbfm'] = kiwi.modes_idx['nfm'];
+kiwi.modes_idx['nnfm'] = kiwi.modes_idx['nfm'];
 //console.log(kiwi.modes_uc);
 //console.log(kiwi.modes_idx);
 
@@ -470,8 +472,10 @@ function kiwi_get_init_settings()
 	}
 
 	var init_m = ext_get_cfg_param('init.mode', init_mode || 'lsb', EXT_NO_SAVE);
+	if (init_m === 'nbfm' || init_m === 'nnfm') init_m = 'nfm';
 	console.log('INIT init_mode='+ init_mode +' init.mode='+ init_m +' override_mode='+ override_mode);
 	init_mode = override_mode? override_mode : init_m;
+	if (init_mode === 'nbfm' || init_mode === 'nnfm') init_mode = 'nfm';
 	if (init_mode === 'drm') init_mode = 'am';      // don't allow inherited drm mode from another channel
 
 	var init_z = (init_zoom == undefined)? 0 : init_zoom;

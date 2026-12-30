@@ -779,12 +779,10 @@ void dsp_worker_loop()
     enum SrcMode { SRC_SYNTH = 0, SRC_TCP = 1, SRC_SDRPLAY = 2, SRC_RTLSDR = 3, SRC_RX888 = 4 };
     SrcMode prev_mode = SRC_SYNTH;
     bool first_init = true;
-    double cur_sr = 192000.0;
-    double cur_cf = g_fpga.cfg.ext_cf;
-    bool cur_is_real = false;
-    g_fpga.active_is_real.store(false);
-    g_fpga.active_sr.store(cur_sr);
-    g_fpga.active_cf.store(cur_cf);
+    double cur_sr = g_fpga.active_sr.load(std::memory_order_relaxed);
+    if (cur_sr <= 0.0) cur_sr = 192000.0;
+    double cur_cf = g_fpga.active_cf.load(std::memory_order_relaxed);
+    bool cur_is_real = g_fpga.active_is_real.load(std::memory_order_relaxed);
 
     std::vector<std::complex<float>> overlap;
     std::vector<std::complex<float>> hop_buf;

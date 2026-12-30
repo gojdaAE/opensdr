@@ -88,8 +88,8 @@ typedef struct {
 
 extern dxlist_t dx;
 
-#define DX_MODE               0x0000000f // 32 modes
-#define DX_DECODE_MODE(flags) ((((flags)&DX_MODE_16) ? 16 : 0) | ((flags)&DX_MODE))
+#define DX_MODE               0x0000000f // 16 modes (0..15); legacy DX_MODE_16 (NNFM=16) maps to MODE_NBFM (6 = NFM)
+#define DX_DECODE_MODE(flags) (((flags)&DX_MODE_16) ? 6 : ((flags)&DX_MODE))
 #define DX_ENCODE_MODE(mode)  ((((mode) >= 16) ? DX_MODE_16 : 0) | ((mode)&DX_MODE))
 
 #define DX_TYPE                        0x000001f0 // 32 types

@@ -603,15 +603,16 @@ function airband_switch_cb(path, idx, first)
 	
 	admin_bool_cb(path, enabled, first);
 
-   if (enabled) {
-      var effective = airband_adc_clock_effective(
-         isNumber(adm.airband_adc_clock)? +adm.airband_adc_clock : 0, +adm.snd_rate);
-	   admin_float_cb("freq_offset", effective? 110592 : 98304, first, [0,3]);
-   } else {
-      admin_float_cb("freq_offset", "0", first, [0,3]);
+   if (!first) {
+      if (enabled) {
+         var effective = airband_adc_clock_effective(
+            isNumber(adm.airband_adc_clock)? +adm.airband_adc_clock : 0, +adm.snd_rate);
+         admin_float_cb("freq_offset", effective? 110592 : 98304, first, [0,3]);
+      } else {
+         admin_float_cb("freq_offset", "0", first, [0,3]);
+      }
+      kiwi_set_freq_offset(cfg.freq_offset);
    }
-	//console.log('### config_freq_offset '+ path +'='+ val +' cfg.freq_offset='+ cfg.freq_offset);
-	kiwi_set_freq_offset(cfg.freq_offset);
    airband_adc_clock_status();
 }
 
