@@ -465,8 +465,15 @@ static void PSKreport(void *param)      // task
             pr->spots[ping_pong], pr->sent_info_desc[ping_pong]? "(and info desc) " : "", pr->upload_url);
         pr->sent_info_desc[ping_pong] = false;
         pr->spots[ping_pong] = 0;
-        size_t n = mg_write(mg, bbp, total_len);
-        //pr_printf("PSK UDP mg_write n=%d|%d\n", n, total_len);
+        if (mg == NULL) {
+            mg = web_connect(pr->upload_url);
+        }
+        if (mg == NULL) {
+            printf("PSKReporter upload FAILED: web_connect(%s) returned NULL\n", pr->upload_url);
+            continue;
+        }
+        mg_write(mg, bbp, total_len);
+        // Note: mongoose mg_write() calls sendto() directly for NSF_UDP and returns send_iobuf.len (always 0).
         
         for (int rxc = 0; rxc < MAX_RX_CHANS; rxc++) {
             pr->num_uploads[rxc] = pr->pending_uploads[rxc];
@@ -531,12 +538,16 @@ int PSKReporter_setup(int rx_chan)
 
 void PSKReporter_init()
 {
-    #define BACKUP_PSKREPORTER_PUBLIC_IP "74.116.41.13"
+    #define BACKUP_PSKREPORTER_PUBLIC_IP "135.148.69.75"
     static ip_lookup_t ips_pskreporter;
     DNS_lookup("report.pskreporter.info", &ips_pskreporter, N_IPS, BACKUP_PSKREPORTER_PUBLIC_IP);
     u1_t a,b,c,d;
-    inet4_h2d(ips_pskreporter.ip[0], &a,&b,&c,&d);
+    u4_t ip = (ips_pskreporter.n_ips > 0 && ips_pskreporter.ip[0] != 0)
+            ? ips_pskreporter.ip[0]
+            : inet4_d2h((char*)BACKUP_PSKREPORTER_PUBLIC_IP, NULL);
+    inet4_h2d(ip, &a,&b,&c,&d);
     asprintf(&pr_conf.upload_url, "udp://%d.%d.%d.%d:%d", a,b,c,d, PR_UPLOAD_PORT);
+    printf("PSKReporter: upload endpoint %s\n", pr_conf.upload_url);
 
     lock_init(&pr_lock);
 }

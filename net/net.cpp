@@ -682,7 +682,7 @@ int DNS_lookup(const char* domain_name, ip_lookup_t* r_ips, int n_ips, const cha
 
     assert(n_ips <= N_IPS);
     memset(&hints, 0, sizeof hints);
-    hints.ai_family = AF_UNSPEC;
+    hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
 
     if (getaddrinfo(domain_name, NULL, &hints, &res) != 0) {

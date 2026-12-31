@@ -13,7 +13,7 @@
 #define LOG_LEVEL LOG_INFO
 #include "debug.h"
 
-#define kMaxLDPCErrors 32
+#define kMaxLDPCErrors 18
 
 // Protocol-specific functions (defined in ft8_decode.c, ft4_decode.c, fst4_decode.c)
 int ft8_sync_score(const ftx_waterfall_t* wf, const ftx_candidate_t* candidate);
@@ -312,13 +312,15 @@ bool ftx_decode_candidate(const ftx_waterfall_t* wf, const ftx_candidate_t* cand
     desc->ldpc_decode(log_llr, max_iterations, plain_bits, &status->ldpc_errors);
 
     // Step 4: OSD fallback (only if descriptor provides an OSD function)
+    bool used_osd = false;
     if (status->ldpc_errors > 0)
     {
         if (desc->osd_decode != NULL && status->ldpc_errors <= kMaxLDPCErrors)
         {
             int got_depth = -1;
-            if (!desc->osd_decode(log_llr, 6, plain_bits, &got_depth))
+            if (!desc->osd_decode(log_llr, 3, plain_bits, &got_depth))
                 return false;
+            used_osd = true;
         }
         else
         {
@@ -330,10 +332,43 @@ bool ftx_decode_candidate(const ftx_waterfall_t* wf, const ftx_candidate_t* cand
     uint8_t packed[FST4_LDPC_K_BYTES]; // max size
     pack_bits(plain_bits, desc->ldpc_k, packed);
 
+    // Reject all-zeros codeword (valid LDPC codeword with CRC=0, common false decode on pure noise)
+    bool any_nonzero = false;
+    for (int i = 0; i < desc->ldpc_k_bytes; ++i)
+    {
+        if (packed[i] != 0)
+        {
+            any_nonzero = true;
+            break;
+        }
+    }
+    if (!any_nonzero)
+        return false;
+
     // Step 6: Check CRC
     status->crc_valid = desc->check_crc(packed);
     if (!status->crc_valid)
         return false;
+
+    // Step 6b: Hard-decision distance sanity check for FT8/FT4 (rejects random CRC-14 noise collisions)
+    if (desc->ldpc_n == FTX_LDPC_N)
+    {
+        uint8_t xcode[FTX_LDPC_N];
+        const uint8_t* cw = plain_bits;
+        if (used_osd)
+        {
+            ldpc_encode(plain_bits, xcode);
+            cw = xcode;
+        }
+        int hard_err = 0;
+        for (int i = 0; i < FTX_LDPC_N; ++i)
+        {
+            bool match = (cw[i] != 0) ? (log_llr[i] > 0.0f) : (log_llr[i] <= 0.0f);
+            if (!match) hard_err++;
+        }
+        if (hard_err > 46)
+            return false;
+    }
 
     // Step 7: Extract CRC as message hash
     message->hash = (uint16_t)desc->extract_crc(packed);

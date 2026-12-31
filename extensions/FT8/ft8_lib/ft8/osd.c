@@ -83,28 +83,42 @@ int gauss_jordan(uint8_t m[FTX_LDPC_N][2 * FTX_LDPC_K], uint8_t which[FTX_LDPC_K
  * @param ll174 Received codeword (174 bits) with log-likelihoods.
  * @return A score, where higher means better match.
  */
-static float
-osd_score(const uint8_t xplain[FTX_LDPC_K], const float ll174[FTX_LDPC_N])
+// Evaluate OSD candidate against full codeword AND independent 83 parity bits (which[91..173]).
+// The first 91 bits are solved directly by gen1_inv, so white noise always scores ~ -450 on them.
+// Checking the remaining 83 non-basis bits eliminates false CRC-14 noise decodes while preserving weak-signal OSD sensitivity.
+static bool
+osd_eval(const uint8_t xplain[FTX_LDPC_K], const float ll174[FTX_LDPC_N],
+         const uint8_t which[FTX_LDPC_N], float* out_score)
 {
     uint8_t xcode[FTX_LDPC_N];
     ldpc_encode(xplain, xcode);
 
-    float score = 0;
+    float total_score = 0.0f;
     for (int i = 0; i < FTX_LDPC_N; i++)
     {
-        if (xcode[i])
-        {
-            // one-bit, expect ll to be negative.
-            score -= ll174[i];
-        }
-        else
-        {
-            // zero-bit, expect ll to be positive.
-            score += ll174[i];
-        }
+        total_score += xcode[i] ? -ll174[i] : ll174[i];
     }
 
-    return score;
+    int parity_err = 0;
+    float parity_score = 0.0f;
+    float parity_abs = 0.0f;
+    for (int i = FTX_LDPC_K; i < FTX_LDPC_N; i++)
+    {
+        int idx = which[i];
+        float ll = ll174[idx];
+        bool match = (xcode[idx] != 0) ? (ll > 0.0f) : (ll <= 0.0f);
+        if (!match) parity_err++;
+        parity_score += xcode[idx] ? -ll : ll;
+        parity_abs += fabsf(ll);
+    }
+
+    *out_score = total_score;
+    // White noise averages 41.5/83 parity errors and parity_score ~ 0.
+    // Real weak FT8 signals (-21 dB) stay well below 22 parity errors and match LLR sign strongly.
+    if (parity_err > 22) return false;
+    if (parity_abs > 1.0f && parity_score > -0.35f * parity_abs) return false;
+    if (total_score > -350.0f) return false;
+    return true;
 }
 
 /**
@@ -209,8 +223,6 @@ static int osd_cmp(const void* a, const void* b, void* c)
  */
 int osd_decode(const float codeword[FTX_LDPC_N], int depth, uint8_t out[FTX_LDPC_K], int* out_depth)
 {
-    const float osd_thresh = -100.0f;
-
     // sort, strongest first; we'll use strongest 91.
     uint8_t which[FTX_LDPC_N];
     for (int i = 0; i < FTX_LDPC_N; i++)
@@ -272,9 +284,8 @@ int osd_decode(const float codeword[FTX_LDPC_N], int depth, uint8_t out[FTX_LDPC
     uint8_t xplain[FTX_LDPC_K];
     matmul(gen1_inv, y1, xplain); // also does mod 2
 
-    float xscore = osd_score(xplain, codeword);
-    bool ch = osd_check(xplain);
-    if (xscore < osd_thresh && ch)
+    float xscore = 0.0f;
+    if (osd_check(xplain) && osd_eval(xplain, codeword, which, &xscore))
     {
         // just accept this, since no bits had to be flipped.
         memcpy(out, xplain, sizeof(xplain));
@@ -294,9 +305,8 @@ int osd_decode(const float codeword[FTX_LDPC_N], int depth, uint8_t out[FTX_LDPC
         y1[i] ^= 1;
         matmul(gen1_inv, y1, xplain);
         y1[i] ^= 1;
-        float xscore = osd_score(xplain, codeword);
-        bool ch = osd_check(xplain);
-        if (xscore < osd_thresh && ch)
+        float xscore = 0.0f;
+        if (osd_check(xplain) && osd_eval(xplain, codeword, which, &xscore))
         {
             if (got_a_best == 0 || xscore < best_score)
             {

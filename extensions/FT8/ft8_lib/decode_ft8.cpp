@@ -41,7 +41,7 @@
     #define CALLSIGN_AGE_MAX 3
 #endif
 
-#define kMin_score 10 // Minimum sync score threshold for candidates
+#define kMin_score 14 // Minimum sync score threshold for candidates (reduces noise false decodes)
 #define kMax_candidates 140
 #define kLDPC_iterations 25
 
@@ -359,6 +359,14 @@ static void decode(int rx_chan, const frame_ft8_t* frame, int freqHz)
                 snprintf(text, sizeof(text), "Error [%d] while unpacking!", (int)unpack_status);
                 continue;
             }
+            // Reject empty/whitespace-only unpacked messages (false decodes)
+            {
+                bool has_vis = false;
+                for (const char *tp = text; *tp; ++tp) {
+                    if (*tp != ' ' && *tp != '\t') { has_vis = true; break; }
+                }
+                if (!has_vis) continue;
+            }
 
             // Fill the empty hashtable slot
             memcpy(&ft8->decoded[idx_hash], &message, sizeof(message));
@@ -387,8 +395,22 @@ static void decode(int rx_chan, const frame_ft8_t* frame, int freqHz)
                 }
             } else if (ftx_message_get_type(&message) == FTX_MESSAGE_TYPE_STANDARD &&
                 ftx_message_decode_std(&message, &hash_if, call_to, call_de, grid_de) == FTX_MESSAGE_RC_OK &&
-                call_de[0] != '<' && strlen(call_de) >= 3 && strlen(grid_de) == 4 && strcmp(grid_de, "RR73") != 0) {
-                pskr_ok = true;
+                call_de[0] != '<' && strlen(call_de) >= 3 && strlen(grid_de) == 4 && strcmp(grid_de, "RR73") != 0 &&
+                grid_de[0] >= 'A' && grid_de[0] <= 'R' && grid_de[1] >= 'A' && grid_de[1] <= 'R' &&
+                grid_de[2] >= '0' && grid_de[2] <= '9' && grid_de[3] >= '0' && grid_de[3] <= '9') {
+                // Basic amateur callsign sanity: at least 1 letter & 1 digit, only [A-Z0-9/], no leading/trailing '/'
+                int has_alpha = 0, has_digit = 0, bad_ch = 0;
+                size_t clen = strlen(call_de);
+                if (call_de[0] == '/' || call_de[clen - 1] == '/') bad_ch = 1;
+                for (size_t ci = 0; ci < clen; ci++) {
+                    char ch = call_de[ci];
+                    if (ch >= 'A' && ch <= 'Z') has_alpha++;
+                    else if (ch >= '0' && ch <= '9') has_digit++;
+                    else if (ch != '/') bad_ch = 1;
+                }
+                if (has_alpha >= 2 && has_digit >= 1 && !bad_ch) {
+                    pskr_ok = true;
+                }
             }
 
             if (pskr_ok) {
